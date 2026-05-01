@@ -4,9 +4,9 @@ playlist_engine.py
 Web UI for generating smart playlists from acoustic features + genre data.
 Pushes playlists directly to Plex.
 
-Run on Mac Mini:
+Run on processing machine:
     source ~/music_env/bin/activate
-    pip install flask requests
+    pip install -r requirements.txt
     python3 playlist_engine.py
 
 Then open http://localhost:5000 in your browser.
@@ -16,14 +16,19 @@ from flask import Flask, request, jsonify, render_template_string
 import sqlite3
 import requests
 import json
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 
 # --- CONFIG ---
-ACOUSTIC_DB = "/Users/agent/acoustic_features.db"
-GENRE_DB = "/Users/agent/music_audit.db"
-PLEX_HOST = "http://192.168.1.140:32400"
-PLEX_TOKEN = "iBkNhbxAR9jyzpqoGY85"
-PLEX_MACHINE_ID = "28fbb677bea48c72f0f5a382009bff96f95b4c3b"
-PLEX_MUSIC_SECTION = "3"
+ACOUSTIC_DB = os.environ.get("ACOUSTIC_DB", str(Path.home() / "acoustic_features.db"))
+GENRE_DB = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
+PLEX_HOST = os.environ.get("PLEX_HOST", "http://localhost:32400")
+PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
+PLEX_MACHINE_ID = os.environ.get("PLEX_MACHINE_ID", "")
+PLEX_MUSIC_SECTION = os.environ.get("PLEX_MUSIC_SECTION", "3")
 # --------------
 
 app = Flask(__name__)

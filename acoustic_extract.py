@@ -5,7 +5,7 @@ Main orchestrator for acoustic feature extraction.
 Spawns acoustic_worker.py as a subprocess per file so segfaults
 don't kill the whole run -- they just log the file as an error and move on.
 
-Run on Mac Mini:
+Run on processing machine:
     source ~/music_env/bin/activate
     caffeinate -i python3 acoustic_extract.py &
 
@@ -19,13 +19,16 @@ import sqlite3
 import logging
 import subprocess
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 
 # --- CONFIG ---
-MUSIC_ROOT = "/Volumes/data/media/music"
-DB_PATH = "/Users/agent/acoustic_features.db"
-LOG_PATH = "/Users/agent/acoustic_extract.log"
-WORKER_PATH = "/Users/agent/music-library-intelligence/acoustic_worker.py"
-PYTHON_PATH = "/Users/agent/music_env/bin/python3"
+MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
+DB_PATH = os.environ.get("ACOUSTIC_DB", str(Path.home() / "acoustic_features.db"))
+LOG_PATH = str(Path.home() / "acoustic_extract.log")
+WORKER_PATH = os.environ.get("WORKER_PATH", str(Path(__file__).parent / "acoustic_worker.py"))
+PYTHON_PATH = os.environ.get("PYTHON_PATH", str(Path.home() / "music_env" / "bin" / "python3"))
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}
 TIMEOUT_SECS = 300  # 5 min max per track -- catches hung files
 # --------------

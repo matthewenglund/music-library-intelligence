@@ -4,16 +4,21 @@ Genre Normalization Patch Script
 Fixes remaining mapping issues in the track_genres table in place.
 Does NOT re-read files -- operates directly on the database.
 
-Run on Mac Mini:
+Run on processing machine:
     source ~/music_env/bin/activate
     python3 genre_patch.py
 """
 
+import os
 import sqlite3
 import logging
+from pathlib import Path
+from dotenv import load_dotenv
 
-DB_PATH = "/Users/agent/music_audit.db"
-LOG_PATH = "/Users/agent/genre_patch.log"
+load_dotenv(Path(__file__).parent / ".env")
+
+DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
+LOG_PATH = str(Path.home() / "genre_patch.log")
 
 logging.basicConfig(
     level=logging.INFO,

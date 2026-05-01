@@ -2,17 +2,17 @@
 
 A self-hosted pipeline that audits a large music library, normalizes genre tags, extracts acoustic features using Essentia, and generates smart playlists pushed directly to Plex.
 
-Built on a personal library of 47,000 tracks running on an M4 Mac Mini, with music files stored on a Synology NAS and served through a Plex instance running in Docker on a Debian NUC.
+Built on a personal library of 47,000 tracks. Designed for a distributed home setup: a NAS for storage, a dedicated Plex server, and a separate machine for compute-heavy acoustic processing. Any combination of hardware works.
 
 ---
 
 ## Infrastructure
 
-| Device | Role |
+| Role | Notes |
 |---|---|
-| Synology NAS | Music file storage (SMB mount) |
-| Debian NUC | Plex server (Docker) |
-| M4 Mac Mini | Processing, pipeline scripts, playlist UI |
+| Storage server | Music files on a NAS, SMB-mounted to the processing machine |
+| Plex server | Runs in Docker; can be on the same machine or separate |
+| Processing machine | Runs pipeline scripts and the playlist UI; needs Essentia and Python 3 |
 
 ---
 
@@ -75,7 +75,7 @@ A Flask web UI for building and pushing smart playlists to Plex.
 
 **Run locally:**
 ```bash
-source /path/to/music_env/bin/activate
+source ~/music_env/bin/activate
 python3 playlist_engine.py
 ```
 
@@ -85,8 +85,13 @@ docker run -d \
   --name playlist-engine \
   --restart unless-stopped \
   -p 5000:5000 \
-  -v /path/to/acoustic_features.db:/Users/agent/acoustic_features.db:ro \
-  -v /path/to/music_audit.db:/Users/agent/music_audit.db:ro \
+  -e PLEX_HOST=http://your-plex-server:32400 \
+  -e PLEX_TOKEN=your_token \
+  -e PLEX_MACHINE_ID=your_machine_id \
+  -e ACOUSTIC_DB=/data/acoustic_features.db \
+  -e GENRE_DB=/data/music_audit.db \
+  -v /path/to/acoustic_features.db:/data/acoustic_features.db:ro \
+  -v /path/to/music_audit.db:/data/music_audit.db:ro \
   playlist-engine
 ```
 
@@ -96,12 +101,23 @@ docker run -d \
 
 ## Configuration
 
-Each script has a config block at the top. At minimum you will need to set:
+Copy `.env.example` to `.env` and fill in your values:
 
-- `MUSIC_ROOT` -- path to your music library
-- `DB_PATH` -- path where the SQLite database should be written
-- `PLEX_TOKEN` -- your Plex authentication token
-- `PLEX_URL` -- your Plex server URL (e.g. `http://localhost:32400`)
+```bash
+cp .env.example .env
+```
+
+Required variables:
+
+| Variable | Description |
+|---|---|
+| `MUSIC_ROOT` | Path to your music library root |
+| `PLEX_HOST` | Plex server URL (e.g. `http://localhost:32400`) |
+| `PLEX_TOKEN` | Your Plex auth token -- see [how to find it](https://support.plex.tv/articles/204059436) |
+| `PLEX_MACHINE_ID` | Plex server machine identifier (visible in server preferences) |
+| `PLEX_MUSIC_SECTION` | Plex music library section number |
+
+Database paths default to your home directory (`~/music_audit.db`, `~/acoustic_features.db`). Override with `GENRE_DB` and `ACOUSTIC_DB` if needed.
 
 ---
 

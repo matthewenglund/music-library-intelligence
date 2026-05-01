@@ -4,7 +4,7 @@ Genre Normalization Script
 Reads the music_audit.db, re-reads raw multi-value genre tags from files,
 normalizes them, and writes clean results to a track_genres table.
 
-Run on Mac Mini:
+Run on processing machine:
     source ~/music_env/bin/activate
     python3 genre_normalize.py
 """
@@ -14,14 +14,17 @@ import re
 import sqlite3
 import logging
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, ID3NoHeaderError
 from mutagen.wave import WAVE
 
 # --- CONFIG ---
-DB_PATH = "/Users/agent/music_audit.db"
-LOG_PATH = "/Users/agent/genre_normalize.log"
+DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
+LOG_PATH = str(Path.home() / "genre_normalize.log")
 # --------------
 
 logging.basicConfig(

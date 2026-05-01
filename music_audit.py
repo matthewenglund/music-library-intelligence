@@ -4,8 +4,8 @@ Music Library Audit Script
 Walks local music files, reads tags, cross-references Plex API,
 and outputs a SQLite database for analysis.
 
-Run on NUC:
-    pip3 install mutagen requests
+Run on the machine that has access to both the music files and Plex:
+    pip3 install -r requirements.txt
     python3 music_audit.py
 """
 
@@ -14,6 +14,9 @@ import sqlite3
 import requests
 import logging
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, ID3NoHeaderError
@@ -21,11 +24,11 @@ from mutagen.wave import WAVE
 from mutagen import MutagenError
 
 # --- CONFIG ---
-MUSIC_ROOT = "/Volumes/data/media/music"
-PLEX_HOST = "http://192.168.1.140:32400"
-PLEX_TOKEN = "iBkNhbxAR9jyzpqoGY85"
-DB_PATH = "/Users/agent/music_audit.db"
-LOG_PATH = "/Users/agent/music_audit.log"
+MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
+PLEX_HOST = os.environ.get("PLEX_HOST", "http://localhost:32400")
+PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
+DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
+LOG_PATH = str(Path.home() / "music_audit.log")
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}
 # --------------
 
@@ -216,7 +219,7 @@ def fetch_plex_library(host, token):
                         for part in media.get("Part", []):
                             file_path = part.get("file")
                             if file_path:
-                                plex_tracks[file_path.replace("/music/", "/Volumes/data/media/music/", 1)] = {
+                                plex_tracks[file_path.replace("/music/", MUSIC_ROOT.rstrip("/") + "/", 1)] = {
                                     "plex_genre": genre_str,
                                     "plex_rating_key": rating_key,
                                 }
