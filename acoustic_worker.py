@@ -6,6 +6,7 @@ Called as a subprocess by acoustic_extract.py.
 Usage: python3 acoustic_worker.py <file_path>
 """
 
+import os
 import sys
 import json
 import numpy as np
@@ -16,6 +17,31 @@ essentia.log.warningActive = False
 essentia.log.infoActive = False
 
 SAMPLE_RATE = 44100
+DISCOGS_SAMPLE_RATE = 16000
+TOP_N_GENRES = 10
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_MODEL_DIR = os.environ.get("MODEL_DIR", os.path.join(_SCRIPT_DIR, "models"))
+DISCOGS_MODEL_PATH = os.path.join(_MODEL_DIR, "discogs-effnet-bs64-1.pb")
+DISCOGS_LABELS_PATH = os.path.join(_MODEL_DIR, "discogs-effnet-bs64-1.json")
+
+
+def predict_discogs_genres(audio_44k):
+    if not os.path.exists(DISCOGS_MODEL_PATH) or not os.path.exists(DISCOGS_LABELS_PATH):
+        return None
+    with open(DISCOGS_LABELS_PATH) as f:
+        labels = json.load(f)["classes"]
+    resampler = es.Resample(inputSampleRate=SAMPLE_RATE, outputSampleRate=DISCOGS_SAMPLE_RATE)
+    audio_16k = resampler(audio_44k)
+    model = es.TensorflowPredictEffnetDiscogs(graphFilename=DISCOGS_MODEL_PATH, output="PartitionedCall:0")
+    preds = model(audio_16k)
+    avg = np.mean(preds, axis=0) if preds.ndim > 1 else preds
+    top_indices = np.argsort(avg)[::-1][:TOP_N_GENRES]
+    return [
+        {"genre": labels[i], "confidence": round(float(avg[i]), 4)}
+        for i in top_indices
+        if avg[i] > 0.01
+    ]
 
 
 def extract_features(file_path):
@@ -146,6 +172,10 @@ def extract_features(file_path):
     else:
         for i in range(1, 13):
             features[f"mfcc_{i}"] = None
+
+    # Discogs EffNet genre prediction
+    discogs = predict_discogs_genres(audio)
+    features["discogs_genres"] = json.dumps(discogs) if discogs is not None else None
 
     return features
 

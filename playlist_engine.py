@@ -29,9 +29,148 @@ PLEX_HOST = os.environ.get("PLEX_HOST", "http://localhost:32400")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 PLEX_MACHINE_ID = os.environ.get("PLEX_MACHINE_ID", "")
 PLEX_MUSIC_SECTION = os.environ.get("PLEX_MUSIC_SECTION", "3")
+MODEL_DIR = os.environ.get("MODEL_DIR", str(Path(__file__).parent / "models"))
 # --------------
 
+# Maps canonical genre names to Discogs style labels from the EffNet model.
+# Entries ending in "---" are prefix matches (catch all sub-styles).
+CANONICAL_TO_DISCOGS = {
+    "Jungle":           ["Electronic---Jungle", "Electronic---Drum n Bass"],
+    "Drum and Bass":    ["Electronic---Drum n Bass", "Electronic---Jungle",
+                         "Electronic---Halftime", "Electronic---Breakcore"],
+    "Hardcore":         ["Electronic---Hardcore", "Electronic---Gabber",
+                         "Electronic---Happy Hardcore", "Electronic---Hard Techno",
+                         "Electronic---Hardstyle", "Electronic---Speedcore"],
+    "House":            ["Electronic---House", "Electronic---Deep House",
+                         "Electronic---Tech House", "Electronic---Progressive House",
+                         "Electronic---Acid House", "Electronic---Italo House",
+                         "Electronic---Euro House", "Electronic---Electro House",
+                         "Electronic---Tribal House", "Electronic---Garage House",
+                         "Electronic---Ghetto House", "Electronic---Hi NRG",
+                         "Electronic---Hard House"],
+    "Techno":           ["Electronic---Techno", "Electronic---Minimal Techno",
+                         "Electronic---Deep Techno", "Electronic---Dub Techno",
+                         "Electronic---Hard Techno", "Electronic---Schranz"],
+    "Trance":           ["Electronic---Trance", "Electronic---Progressive Trance",
+                         "Electronic---Psy-Trance", "Electronic---Goa Trance",
+                         "Electronic---Hard Trance", "Electronic---Tech Trance"],
+    "Ambient":          ["Electronic---Ambient", "Electronic---Dark Ambient",
+                         "Electronic---Drone", "Electronic---Berlin-School"],
+    "IDM":              ["Electronic---IDM", "Electronic---Experimental",
+                         "Electronic---Glitch", "Electronic---Abstract"],
+    "Breakbeat":        ["Electronic---Breakbeat", "Electronic---Breaks",
+                         "Electronic---Progressive Breaks", "Electronic---Big Beat",
+                         "Electronic---Broken Beat"],
+    "Dubstep":          ["Electronic---Dubstep"],
+    "UK Garage":        ["Electronic---UK Garage", "Electronic---Speed Garage",
+                         "Electronic---Bassline"],
+    "Grime":            ["Electronic---Grime", "Hip Hop---Grime"],
+    "Downtempo":        ["Electronic---Downtempo", "Electronic---Trip Hop",
+                         "Electronic---Chillwave"],
+    "Vaporwave":        ["Electronic---Vaporwave", "Electronic---Chillwave",
+                         "Electronic---Synthwave"],
+    "Synth-pop":        ["Electronic---Synth-pop", "Electronic---Synthwave",
+                         "Electronic---New Wave"],
+    "Disco":            ["Electronic---Disco", "Funk / Soul---Disco",
+                         "Electronic---Nu-Disco", "Electronic---Italo-Disco",
+                         "Electronic---Euro-Disco"],
+    "Electronic":       ["Electronic---"],
+    "Hip Hop":          ["Hip Hop---"],
+    "Trap":             ["Hip Hop---Trap"],
+    "Rock":             ["Rock---"],
+    "Metal":            ["Rock---Heavy Metal", "Rock---Death Metal", "Rock---Black Metal",
+                         "Rock---Doom Metal", "Rock---Speed Metal", "Rock---Thrash",
+                         "Rock---Power Metal", "Rock---Sludge Metal", "Rock---Folk Metal",
+                         "Rock---Gothic Metal", "Rock---Nu Metal",
+                         "Rock---Progressive Metal", "Rock---Metalcore",
+                         "Rock---Deathcore", "Rock---Technical Death Metal",
+                         "Rock---Melodic Death Metal", "Rock---Atmospheric Black Metal",
+                         "Rock---Funeral Doom Metal", "Rock---Viking Metal"],
+    "Punk":             ["Rock---Punk", "Rock---Pop Punk", "Rock---Hardcore",
+                         "Rock---Post-Hardcore", "Rock---Melodic Hardcore"],
+    "Jazz":             ["Jazz---"],
+    "Soul":             ["Funk / Soul---Soul", "Funk / Soul---Neo Soul",
+                         "Funk / Soul---Rhythm & Blues"],
+    "Funk":             ["Funk / Soul---Funk", "Funk / Soul---Afrobeat",
+                         "Funk / Soul---Boogie"],
+    "R&B":              ["Funk / Soul---Rhythm & Blues", "Funk / Soul---Contemporary R&B",
+                         "Funk / Soul---New Jack Swing", "Funk / Soul---Swingbeat"],
+    "Reggae":           ["Reggae---"],
+    "Classical":        ["Classical---"],
+    "Blues":            ["Blues---"],
+}
+
 app = Flask(__name__)
+
+GENRE_GROUPS = [
+    ("Electronic",      ["Electronic", "Experimental Electronic", "Progressive Electronic",
+                         "Industrial", "Post-Industrial", "Cyberpunk"]),
+    ("House",           ["House", "Deep House", "Tech House", "Progressive House",
+                         "Chicago House", "French House", "Garage House", "Ambient House",
+                         "Acid House", "Electro House", "Ghetto House", "Lo-Fi House",
+                         "Melodic House", "Minimal House", "Microhouse", "Organic House",
+                         "Outsider House", "Vocal House", "Future House", "Afro House"]),
+    ("Techno",          ["Techno", "Minimal Techno", "Hard Techno", "Detroit Techno",
+                         "Acid Techno", "Ambient Techno", "Bleep Techno", "Deep Techno",
+                         "Dub Techno", "Melodic Techno", "Rave"]),
+    ("Drum & Bass",     ["Drum & Bass", "Jungle", "Breakcore", "Drill And Bass"]),
+    ("Breaks",          ["Breaks", "Broken Beat", "Breakstep"]),
+    ("Bass / Club",     ["Bass", "Dubstep", "Post-Dubstep", "Grime", "UK Garage", "UK Funky",
+                         "Future Bass", "Baltimore Club", "Juke", "Deconstructed Club",
+                         "Ghettotech", "2-Step", "Gabber", "Future Garage", "New Beat"]),
+    ("IDM / Ambient",   ["IDM", "Ambient", "Dark Ambient", "Berlin School", "Drone",
+                         "Hauntology", "Field Recording", "Glitch Hop", "Electroacoustic",
+                         "Minimal", "Noise"]),
+    ("Trance",          ["Trance", "Psytrance", "Spacesynth"]),
+    ("Electro",         ["Electro", "Synth", "French Electro"]),
+    ("Disco / Boogie",  ["Disco", "Nu Disco", "Italo Disco", "Dark Disco",
+                         "Boogie", "Deep Funk", "Funk", "Funky", "P-Funk", "Afro-Funk"]),
+    ("Downtempo",       ["Downtempo", "Trip Hop", "Leftfield", "Illbient", "Balearic"]),
+    ("Vaporwave",       ["Vaporwave", "Chillwave", "Synthwave", "Mallsoft", "Slushwave",
+                         "Chillsynth", "Future Funk", "Vaportrap", "City Pop",
+                         "Utopian Virtual", "Hypnagogic Pop"]),
+    ("Synthpop",        ["Synthpop", "New Wave", "Coldwave", "Minimal Wave", "Ebm",
+                         "Electropop", "Dance-Punk", "Dance-Rock", "Ethereal Wave",
+                         "Witch House"]),
+    ("Hip Hop",         ["Hip Hop", "Abstract Hip Hop", "Conscious Hip Hop",
+                         "Experimental Hip Hop", "Hardcore Hip Hop", "Instrumental Hip Hop",
+                         "Jazz Rap", "Lo-Fi Hip Hop", "Comedy Hip Hop", "Cloud Rap",
+                         "Crunk", "Dirty South", "Political Hip Hop", "Pop Rap",
+                         "Southern Hip Hop", "Underground Hip Hop", "West Coast Hip Hop",
+                         "Trap", "Miami Bass", "Bounce", "Hip Hop Soul", "Freestyle"]),
+    ("Soul / R&B",      ["Soul", "R&B", "Neo Soul", "Smooth Soul", "Southern Soul",
+                         "Urban", "Quiet Storm", "Jazz Funk", "Swing"]),
+    ("Rock",            ["Rock", "Alternative Rock", "Art Rock", "Classic Rock",
+                         "Indie Rock", "Experimental Rock", "Folk Rock", "Garage Rock",
+                         "Glam Rock", "Hard Rock", "Instrumental Rock", "Krautrock",
+                         "Noise Rock", "Post-Rock", "Psychedelic Rock", "Slacker Rock",
+                         "Comedy Rock", "Anatolian Rock", "Progressive Rock", "Soft Rock",
+                         "Jazz Rock", "Surf", "Rap Rock"]),
+    ("Punk / Metal",    ["Punk", "Hardcore Punk", "Post-Punk", "Art Punk", "Pop Punk",
+                         "Punk Rock", "Metal", "Sludge Metal"]),
+    ("Alternative",     ["Alternative", "Indie", "Indie Pop", "Indie Surf", "Shoegaze",
+                         "Dream Pop", "Emo", "Neo-Psychedelia", "Psychedelic Pop",
+                         "Britpop", "Indietronica", "Lo-Fi", "Alternative Dance",
+                         "Psychedelic Rock"]),
+    ("Jazz",            ["Jazz", "Acid Jazz", "Afro-Cuban Jazz", "Contemporary Jazz",
+                         "Cool Jazz", "Experimental Jazz", "Free Jazz", "Jazz Fusion",
+                         "Latin Jazz", "Post-Bop", "Smooth Jazz", "Soul Jazz",
+                         "Ethio-Jazz", "Samba-Jazz", "Bossa Nova"]),
+    ("Classical",       ["Classical", "Modern Classical", "Impressionism",
+                         "Electroacoustic", "New Age"]),
+    ("Folk / Country",  ["Folk", "Folk Pop", "Alternative Country", "Country",
+                         "Country Rock", "Americana", "Western", "French Chanson",
+                         "Singer-Songwriter", "Mpb", "Brazilian"]),
+    ("Pop",             ["Pop", "Art Pop", "Indie Pop", "J-Pop", "Power Pop",
+                         "Sunshine Pop", "Yacht Rock", "AOR", "Mod", "Mod Beat"]),
+    ("Reggae",          ["Reggae", "Ska", "Dub", "Reggaeton"]),
+    ("Blues",           ["Blues"]),
+    ("World",           ["World", "Latin", "Afrobeat", "Japanese Percussion"]),
+    ("Lounge / Library",["Lounge", "Easy Listening", "Library Music", "Exotica"]),
+    ("Other",           ["Comedy", "Spoken Word", "Soundtrack", "A Cappella",
+                         "Children's", "Oldies", "Instrumental", "Cabaret"]),
+]
+_GROUPED_GENRES = {g for _, genres in GENRE_GROUPS for g in genres}
 
 HTML = """
 <!DOCTYPE html>
@@ -170,6 +309,43 @@ HTML = """
     text-align: right;
   }
 
+  .info-wrap {
+    display: inline-block;
+    position: relative;
+    vertical-align: middle;
+    margin-left: 5px;
+  }
+
+  .info-btn {
+    display: inline-block;
+    vertical-align: middle;
+    cursor: default;
+    color: var(--text-dim);
+  }
+
+  .info-wrap .tooltip {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: #1a1a1a;
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 11px;
+    line-height: 1.5;
+    padding: 8px 10px;
+    white-space: nowrap;
+    z-index: 200;
+    pointer-events: none;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+
+  .info-wrap:hover .tooltip {
+    display: block;
+  }
+
   .genre-grid {
     display: flex;
     flex-wrap: wrap;
@@ -199,6 +375,17 @@ HTML = """
     background: var(--accent);
     border-color: var(--accent);
     color: #000;
+  }
+
+  .genre-group-label {
+    width: 100%;
+    font-size: 9px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 12px 0 4px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 2px;
   }
 
   .section-title {
@@ -358,14 +545,14 @@ HTML = """
   <div class="section-title">Energy &amp; Feel</div>
   <div class="grid-3">
     <div class="field">
-      <label>Danceability Min</label>
+      <label>Danceability Min <span class="info-wrap"><svg class="info-btn" viewBox="0 0 14 14" width="14" height="14" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="6.5" stroke="currentColor" stroke-width="1"/><circle cx="7" cy="4.5" r="0.9" fill="currentColor"/><line x1="7" y1="6.5" x2="7" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="tooltip">0.0 – 3.0 &nbsp;|&nbsp; How rhythmically suitable a track is for dancing.<br>Higher = more driving, groove-forward beat.<br>e.g. high danceability + low energy = bossa nova, downtempo</span></span></label>
       <div class="range-row">
         <input type="range" id="dance_min" min="0" max="3" step="0.1" value="0" oninput="document.getElementById('dance_min_val').textContent=parseFloat(this.value).toFixed(1)">
         <span class="range-val" id="dance_min_val">0.0</span>
       </div>
     </div>
     <div class="field">
-      <label>Energy Min</label>
+      <label>Energy Min <span class="info-wrap"><svg class="info-btn" viewBox="0 0 14 14" width="14" height="14" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="6.5" stroke="currentColor" stroke-width="1"/><circle cx="7" cy="4.5" r="0.9" fill="currentColor"/><line x1="7" y1="6.5" x2="7" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="tooltip">0 – 100 &nbsp;|&nbsp; Perceived intensity and activity of a track.<br>Higher = louder, faster, more dynamic.</span></span></label>
       <div class="range-row">
         <input type="range" id="energy_min" min="0" max="100" value="0" oninput="document.getElementById('energy_min_val').textContent=this.value">
         <span class="range-val" id="energy_min_val">0</span>
@@ -378,6 +565,18 @@ HTML = """
         <option value="minor">Minor (dark/moody)</option>
         <option value="major">Major (bright/uplifting)</option>
       </select>
+    </div>
+  </div>
+
+  <div class="section-title">Genre Strictness</div>
+  <div class="grid">
+    <div class="field full">
+      <label>Discogs Model Confidence &mdash; 0 = off &nbsp;|&nbsp; higher = acoustically stricter</label>
+      <div class="range-row">
+        <input type="range" id="discogs_confidence" min="0" max="100" value="0" step="5"
+               oninput="document.getElementById('discogs_confidence_val').textContent=this.value+'%'">
+        <span class="range-val" id="discogs_confidence_val">0%</span>
+      </div>
     </div>
   </div>
 
@@ -414,18 +613,24 @@ HTML = """
 </div>
 
 <script>
-const GENRES = {{ genres|tojson }};
+const GENRE_GROUPS = {{ genre_groups|tojson }};
 let previewTracks = [];
 
-// Build genre pills
+// Build genre pills grouped by category
 const grid = document.getElementById('genre-grid');
-GENRES.forEach(g => {
-  const pill = document.createElement('div');
-  pill.className = 'genre-pill';
-  pill.textContent = g;
-  pill.dataset.genre = g;
-  pill.onclick = () => pill.classList.toggle('selected');
-  grid.appendChild(pill);
+GENRE_GROUPS.forEach(([groupName, genres]) => {
+  const label = document.createElement('div');
+  label.className = 'genre-group-label';
+  label.textContent = groupName;
+  grid.appendChild(label);
+  genres.forEach(g => {
+    const pill = document.createElement('div');
+    pill.className = 'genre-pill';
+    pill.textContent = g;
+    pill.dataset.genre = g;
+    pill.onclick = () => pill.classList.toggle('selected');
+    grid.appendChild(pill);
+  });
 });
 
 function getParams() {
@@ -440,6 +645,7 @@ function getParams() {
     mood: document.getElementById('mood').value,
     track_count: parseInt(document.getElementById('track_count').value),
     sort_by: document.getElementById('sort_by').value,
+    discogs_min_confidence: parseInt(document.getElementById('discogs_confidence').value) / 100,
   };
 }
 
@@ -548,10 +754,51 @@ def get_genres():
         FROM track_genres
         WHERE canonical_genre IS NOT NULL
         GROUP BY canonical_genre
-        ORDER BY cnt DESC
     """).fetchall()
     conn.close()
-    return [row[0] for row in rows if row[1] >= 10]
+    available = {row[0] for row in rows if row[1] >= 10}
+
+    grouped = []
+    seen = set()
+    for group_name, genres in GENRE_GROUPS:
+        members = [g for g in genres if g in available and g not in seen]
+        if members:
+            grouped.append([group_name, members])
+            seen.update(members)
+
+    # Merge any ungrouped genres into the existing Other group or append a new one
+    ungrouped = sorted(available - seen)
+    if ungrouped:
+        for entry in grouped:
+            if entry[0] == "Other":
+                entry[1].extend(ungrouped)
+                break
+        else:
+            grouped.append(["Other", ungrouped])
+
+    return grouped
+
+
+def _passes_discogs_filter(discogs_genres_json, target_styles, min_confidence):
+    """Return True if the track has at least one Discogs genre matching target_styles
+    at or above min_confidence. Tracks with no Discogs data pass through."""
+    if not discogs_genres_json:
+        return True
+    try:
+        genres = json.loads(discogs_genres_json)
+    except (ValueError, TypeError):
+        return True
+    for g in genres:
+        if g.get("confidence", 0) < min_confidence:
+            continue
+        name = g.get("genre", "")
+        for style in target_styles:
+            if style.endswith("---"):
+                if name.startswith(style):
+                    return True
+            elif name == style:
+                return True
+    return False
 
 
 def query_tracks(params):
@@ -563,6 +810,7 @@ def query_tracks(params):
     mood = params.get("mood", "")
     track_count = params.get("track_count", 50)
     sort_by = params.get("sort_by", "random")
+    discogs_min_confidence = params.get("discogs_min_confidence", 0.0)
 
     sort_map = {
         "random": "RANDOM()",
@@ -583,6 +831,9 @@ def query_tracks(params):
     mood_clause = f"AND af.scale = ?" if mood else ""
     mood_params = [mood] if mood else []
 
+    # Fetch extra rows when Discogs filtering is active so we still hit track_count after filtering
+    fetch_limit = track_count * 3 if discogs_min_confidence > 0 else track_count
+
     query = f"""
         SELECT DISTINCT
             af.file_path,
@@ -593,7 +844,8 @@ def query_tracks(params):
             af.energy,
             t.title,
             t.artist,
-            t.album
+            t.album,
+            af.discogs_genres
         FROM acoustic_features af
         JOIN gdb.tracks t ON t.file_path = af.file_path
         JOIN gdb.track_genres tg ON tg.file_path = af.file_path
@@ -607,11 +859,11 @@ def query_tracks(params):
         LIMIT ?
     """
 
-    base_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genres + [track_count]
+    base_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genres + [fetch_limit]
 
     rows = conn.execute(query, base_params).fetchall()
 
-    # Also get total count
+    # Total count (pre-Discogs-filter, used for UI display)
     count_query = f"""
         SELECT COUNT(DISTINCT af.file_path)
         FROM acoustic_features af
@@ -629,8 +881,15 @@ def query_tracks(params):
 
     conn.close()
 
+    # Post-filter by Discogs confidence if threshold is set
+    if discogs_min_confidence > 0 and genres:
+        target_styles = []
+        for g in genres:
+            target_styles.extend(CANONICAL_TO_DISCOGS.get(g, []))
+        rows = [r for r in rows if _passes_discogs_filter(r[9], target_styles, discogs_min_confidence)]
+
     tracks = []
-    for row in rows:
+    for row in rows[:track_count]:
         tracks.append({
             "file_path": row[0],
             "bpm": row[1],
@@ -709,8 +968,8 @@ def push_playlist_to_plex(name, tracks):
 
 @app.route("/")
 def index():
-    genres = get_genres()
-    return render_template_string(HTML, genres=genres)
+    genre_groups = get_genres()
+    return render_template_string(HTML, genre_groups=genre_groups)
 
 
 @app.route("/preview", methods=["POST"])

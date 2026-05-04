@@ -76,7 +76,8 @@ def init_db(conn):
             mfcc_9 REAL, mfcc_10 REAL, mfcc_11 REAL, mfcc_12 REAL,
             duration_secs REAL,
             processed_at TEXT DEFAULT (datetime('now')),
-            error TEXT
+            error TEXT,
+            discogs_genres TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_af_file ON acoustic_features(file_path);
         CREATE INDEX IF NOT EXISTS idx_af_bpm ON acoustic_features(bpm);
@@ -84,6 +85,10 @@ def init_db(conn):
         CREATE INDEX IF NOT EXISTS idx_af_energy ON acoustic_features(energy);
         CREATE INDEX IF NOT EXISTS idx_af_danceability ON acoustic_features(danceability);
     """)
+    # Migrate existing DBs that predate this column
+    existing_cols = [row[1] for row in conn.execute("PRAGMA table_info(acoustic_features)").fetchall()]
+    if "discogs_genres" not in existing_cols:
+        conn.execute("ALTER TABLE acoustic_features ADD COLUMN discogs_genres TEXT")
     conn.commit()
 
 
@@ -104,7 +109,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
             spectral_complexity, dissonance, zero_crossing_rate, silence_rate,
             mfcc_1, mfcc_2, mfcc_3, mfcc_4, mfcc_5, mfcc_6,
             mfcc_7, mfcc_8, mfcc_9, mfcc_10, mfcc_11, mfcc_12,
-            duration_secs, error
+            duration_secs, error, discogs_genres
         ) VALUES (
             ?, ?,
             ?, ?, ?, ?, ?,
@@ -115,7 +120,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
             ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
-            ?, ?
+            ?, ?, ?
         )
     """, (
         file_path, ext,
@@ -135,7 +140,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
         features.get("mfcc_4"), features.get("mfcc_5"), features.get("mfcc_6"),
         features.get("mfcc_7"), features.get("mfcc_8"), features.get("mfcc_9"),
         features.get("mfcc_10"), features.get("mfcc_11"), features.get("mfcc_12"),
-        features.get("duration_secs"), error
+        features.get("duration_secs"), error, features.get("discogs_genres")
     ))
 
 
