@@ -123,7 +123,7 @@ Database paths default to your home directory (`~/music_audit.db`, `~/acoustic_f
 
 ## Automated Pipeline
 
-Runs daily via cron on the Mac Mini:
+Runs daily via cron on the processing machine:
 
 ```
 30 3 * * * /path/to/run_pipeline.sh
@@ -136,16 +136,16 @@ Pipeline order:
 4. `acoustic_extract.py` -- processes new files only (skips existing)
 
 **Requirements:**
-- Synology mount must be active before the pipeline runs
+- Music library location must be mounted and accessible before the pipeline runs
 - Virtual environment must be sourced (handled by `run_pipeline.sh`)
-- Full Disk Access granted to cron in System Settings > Privacy & Security (macOS)
+- Full Disk Access granted to cron in System Settings > Privacy & Security (macOS only)
 
 ---
 
 ## Known Issues
 
-- ~46 tracks failed acoustic extraction (mostly long DJ mixes hitting an Essentia buffer overflow) -- handled by subprocess isolation
-- 14,301 tracks have no genre tag -- MusicBrainz backfill not viable for obscure releases; acoustic similarity is the planned fallback
+- Some long DJ mixes fail acoustic extraction due to an Essentia buffer overflow -- handled by subprocess isolation; affected files are skipped and logged
+- Tracks with no genre tag cannot be reliably backfilled via MusicBrainz for obscure releases; acoustic similarity is the planned fallback
 
 ---
 
