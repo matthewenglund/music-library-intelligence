@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 def predict(audio_44k, model, labels):
     resampler = es.Resample(inputSampleRate=SAMPLE_RATE, outputSampleRate=DISCOGS_SAMPLE_RATE)
     audio_16k = resampler(audio_44k)
-    preds = model(audio_16k)
+    preds = np.array(model(audio_16k))
     avg = np.mean(preds, axis=0) if preds.ndim > 1 else preds
     top_indices = np.argsort(avg)[::-1][:TOP_N]
     return [
@@ -106,10 +106,6 @@ def run():
                 done += 1
             except Exception as e:
                 log.warning(f"Error [{os.path.basename(file_path)}]: {e}")
-                cursor.execute(
-                    "UPDATE acoustic_features SET discogs_genres = ? WHERE file_path = ?",
-                    (json.dumps([]), file_path)
-                )
                 errors += 1
 
         if (i + 1) % COMMIT_EVERY == 0:
