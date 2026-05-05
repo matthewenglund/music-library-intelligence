@@ -792,12 +792,17 @@ def _passes_discogs_filter(discogs_genres_json, target_styles, min_confidence):
         if g.get("confidence", 0) < min_confidence:
             continue
         name = g.get("genre", "")
+        sub = name.split("---")[-1] if "---" in name else name
         for style in target_styles:
             if style.endswith("---"):
                 if name.startswith(style):
                     return True
-            elif name == style:
-                return True
+            elif "---" in style:
+                if name == style:
+                    return True
+            else:
+                if style.lower() == sub.lower():
+                    return True
     return False
 
 
@@ -885,7 +890,11 @@ def query_tracks(params):
     if discogs_min_confidence > 0 and genres:
         target_styles = []
         for g in genres:
-            target_styles.extend(CANONICAL_TO_DISCOGS.get(g, []))
+            mapped = CANONICAL_TO_DISCOGS.get(g)
+            if mapped:
+                target_styles.extend(mapped)
+            else:
+                target_styles.append(g)
         rows = [r for r in rows if _passes_discogs_filter(r[9], target_styles, discogs_min_confidence)]
 
     tracks = []
@@ -903,7 +912,35 @@ def query_tracks(params):
             "filename": row[0].split("/")[-1],
         })
 
+    tracks = _spread_artists(tracks)
     return tracks, total
+
+
+def _spread_artists(tracks):
+    """Reorder tracks so no two consecutive tracks share the same artist where possible."""
+    from collections import deque
+    buckets = {}
+    for t in tracks:
+        buckets.setdefault(t["artist"], deque()).append(t)
+    order = sorted(buckets, key=lambda a: len(buckets[a]), reverse=True)
+    queues = [buckets[a] for a in order]
+    result = []
+    while any(queues):
+        placed = False
+        last_artist = result[-1]["artist"] if result else None
+        for q in queues:
+            if q and q[0]["artist"] != last_artist:
+                result.append(q.popleft())
+                queues.sort(key=lambda x: -len(x))
+                placed = True
+                break
+        if not placed:
+            for q in queues:
+                if q:
+                    result.append(q.popleft())
+                    queues.sort(key=lambda x: -len(x))
+                    break
+    return result
 
 
 def get_plex_rating_keys(file_paths):
