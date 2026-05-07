@@ -51,6 +51,14 @@ CANONICAL_TO_DISCOGS = {
     "Techno":           ["Electronic---Techno", "Electronic---Minimal Techno",
                          "Electronic---Deep Techno", "Electronic---Dub Techno",
                          "Electronic---Hard Techno", "Electronic---Schranz"],
+    "Detroit Techno":   ["Electronic---Techno", "Electronic---Deep Techno"],
+    "Acid Techno":      ["Electronic---Acid", "Electronic---Techno"],
+    "Bleep Techno":     ["Electronic---Bleep", "Electronic---Techno"],
+    "Ambient Techno":   ["Electronic---Techno", "Electronic---Ambient"],
+    "Melodic Techno":   ["Electronic---Techno", "Electronic---Deep Techno"],
+    "Rave":             ["Electronic---Techno", "Electronic---Hardcore"],
+    "Progressive Electronic": ["Electronic---Progressive House", "Electronic---Progressive Breaks",
+                               "Electronic---Progressive Trance"],
     "Trance":           ["Electronic---Trance", "Electronic---Progressive Trance",
                          "Electronic---Psy-Trance", "Electronic---Goa Trance",
                          "Electronic---Hard Trance", "Electronic---Tech Trance"],
@@ -96,6 +104,59 @@ CANONICAL_TO_DISCOGS = {
     "R&B":              ["Funk / Soul---Rhythm & Blues", "Funk / Soul---Contemporary R&B",
                          "Funk / Soul---New Jack Swing", "Funk / Soul---Swingbeat"],
     "Reggae":           ["Reggae---"],
+    # Naming mismatches -- Discogs uses different labels
+    "Drum & Bass":          ["Electronic---Drum n Bass", "Electronic---Jungle",
+                             "Electronic---Halftime", "Electronic---Breakcore"],
+    "Synthpop":             ["Electronic---Synth-pop", "Electronic---Synthwave",
+                             "Electronic---New Wave"],
+    "Nu Disco":             ["Electronic---Nu-Disco", "Electronic---Disco"],
+    "Italo Disco":          ["Electronic---Italo-Disco", "Electronic---Disco"],
+    "Psytrance":            ["Electronic---Psy-Trance", "Electronic---Goa Trance"],
+    "P-Funk":               ["Funk / Soul---P.Funk", "Funk / Soul---Funk"],
+    "Berlin School":        ["Electronic---Berlin-School", "Electronic---Ambient"],
+    # Hip Hop sub-genres
+    "Conscious Hip Hop":    ["Hip Hop---Conscious"],
+    "Hardcore Hip Hop":     ["Hip Hop---Hardcore Hip-Hop"],
+    "Instrumental Hip Hop": ["Hip Hop---Instrumental"],
+    "Jazz Rap":             ["Hip Hop---Jazzy Hip-Hop"],
+    "Abstract Hip Hop":     ["Electronic---Abstract", "Hip Hop---Instrumental"],
+    "Lo-Fi Hip Hop":        ["Hip Hop---Instrumental", "Rock---Lo-Fi"],
+    "West Coast Hip Hop":   ["Hip Hop---G-Funk", "Hip Hop---Gangsta"],
+    "Dirty South":          ["Hip Hop---Gangsta", "Hip Hop---Thug Rap", "Hip Hop---Crunk"],
+    "Southern Hip Hop":     ["Hip Hop---Thug Rap", "Hip Hop---Bounce", "Hip Hop---Crunk"],
+    "Cloud Rap":            ["Hip Hop---Cloud Rap"],
+    "Underground Hip Hop":  ["Hip Hop---Boom Bap", "Hip Hop---Conscious"],
+    "Political Hip Hop":    ["Hip Hop---Conscious"],
+    "Comedy Hip Hop":       ["Hip Hop---Comedy Rap"],
+    "Experimental Hip Hop": ["Hip Hop---", "Electronic---Abstract"],
+    "Hip Hop Soul":         ["Hip Hop---RnB/Swing", "Funk / Soul---Contemporary R&B"],
+    # Bass / Club
+    "2-Step":               ["Electronic---UK Garage", "Electronic---Speed Garage"],
+    "Future Garage":        ["Electronic---UK Garage", "Electronic---Bassline"],
+    "UK Funky":             ["Electronic---UK Garage", "Electronic---Funky"],
+    "Future Bass":          ["Electronic---Bass Music", "Electronic---Dubstep"],
+    "Post-Dubstep":         ["Electronic---Dubstep", "Electronic---Bass Music"],
+    "Ghettotech":           ["Electronic---Juke", "Electronic---Techno"],
+    "Baltimore Club":       ["Electronic---Juke"],
+    "Juke":                 ["Electronic---Juke"],
+    "Deconstructed Club":   ["Electronic---Experimental", "Electronic---Abstract"],
+    "Breakstep":            ["Electronic---Breakbeat", "Electronic---Dubstep"],
+    # Disco / Boogie
+    "Dark Disco":           ["Electronic---Nu-Disco", "Electronic---Disco"],
+    "Deep Funk":            ["Funk / Soul---Funk", "Funk / Soul---Soul"],
+    "Afro-Funk":            ["Funk / Soul---Afrobeat", "Funk / Soul---Funk"],
+    # Downtempo
+    "Balearic":             ["Electronic---Ambient", "Electronic---Downtempo",
+                             "Electronic---House"],
+    # IDM / Ambient
+    "Hauntology":           ["Electronic---Ambient", "Electronic---Dark Ambient"],
+    "Glitch Hop":           ["Electronic---Glitch", "Hip Hop---Instrumental"],
+    "Witch House":          ["Electronic---Dark Ambient", "Electronic---Ambient"],
+    # Soul / R&B
+    "Jazz Funk":            ["Funk / Soul---Funk", "Jazz---"],
+    "Quiet Storm":          ["Funk / Soul---Soul", "Funk / Soul---Contemporary R&B"],
+    "Smooth Soul":          ["Funk / Soul---Soul", "Funk / Soul---Contemporary R&B"],
+    "Southern Soul":        ["Funk / Soul---Soul", "Funk / Soul---Rhythm & Blues"],
     "Classical":        ["Classical---"],
     "Blues":            ["Blues---"],
 }
@@ -127,7 +188,7 @@ GENRE_GROUPS = [
                          "Boogie", "Deep Funk", "Funk", "Funky", "P-Funk", "Afro-Funk"]),
     ("Downtempo",       ["Downtempo", "Trip Hop", "Leftfield", "Illbient", "Balearic"]),
     ("Vaporwave",       ["Vaporwave", "Chillwave", "Synthwave", "Mallsoft", "Slushwave",
-                         "Chillsynth", "Future Funk", "Vaportrap", "City Pop",
+                         "Chillsynth", "Future Funk", "Vaportrap",
                          "Utopian Virtual", "Hypnagogic Pop"]),
     ("Synthpop",        ["Synthpop", "New Wave", "Coldwave", "Minimal Wave", "Ebm",
                          "Electropop", "Dance-Punk", "Dance-Rock", "Ethereal Wave",
@@ -161,7 +222,7 @@ GENRE_GROUPS = [
     ("Folk / Country",  ["Folk", "Folk Pop", "Alternative Country", "Country",
                          "Country Rock", "Americana", "Western", "French Chanson",
                          "Singer-Songwriter", "Mpb", "Brazilian"]),
-    ("Pop",             ["Pop", "Art Pop", "Indie Pop", "J-Pop", "Power Pop",
+    ("Pop",             ["Pop", "Art Pop", "Indie Pop", "J-Pop", "City Pop", "Power Pop",
                          "Sunshine Pop", "Yacht Rock", "AOR", "Mod", "Mod Beat"]),
     ("Reggae",          ["Reggae", "Ska", "Dub", "Reggaeton"]),
     ("Blues",           ["Blues"]),
@@ -573,7 +634,7 @@ HTML = """
     <div class="field full">
       <label>Discogs Model Confidence &mdash; 0 = off &nbsp;|&nbsp; higher = acoustically stricter</label>
       <div class="range-row">
-        <input type="range" id="discogs_confidence" min="0" max="100" value="0" step="5"
+        <input type="range" id="discogs_confidence" min="0" max="50" value="0" step="5"
                oninput="document.getElementById('discogs_confidence_val').textContent=this.value+'%'">
         <span class="range-val" id="discogs_confidence_val">0%</span>
       </div>
