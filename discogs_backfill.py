@@ -35,7 +35,7 @@ DISCOGS_SAMPLE_RATE = 16000
 TOP_N = 10
 COMMIT_EVERY = 25
 
-LOG_PATH = str(Path.home() / "discogs_backfill.log")
+LOG_PATH = str(Path.home() / "logs/discogs_backfill.log")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",

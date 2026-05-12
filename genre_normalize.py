@@ -24,7 +24,7 @@ from mutagen.wave import WAVE
 
 # --- CONFIG ---
 DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
-LOG_PATH = str(Path.home() / "genre_normalize.log")
+LOG_PATH = str(Path.home() / "logs/genre_normalize.log")
 # --------------
 
 logging.basicConfig(

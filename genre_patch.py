@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent / ".env")
 
 DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
-LOG_PATH = str(Path.home() / "genre_patch.log")
+LOG_PATH = str(Path.home() / "logs/genre_patch.log")
 
 logging.basicConfig(
     level=logging.INFO,

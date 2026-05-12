@@ -26,7 +26,7 @@ load_dotenv(Path(__file__).parent / ".env")
 # --- CONFIG ---
 MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
 DB_PATH = os.environ.get("ACOUSTIC_DB", str(Path.home() / "acoustic_features.db"))
-LOG_PATH = str(Path.home() / "acoustic_extract.log")
+LOG_PATH = str(Path.home() / "logs/acoustic_extract.log")
 WORKER_PATH = os.environ.get("WORKER_PATH", str(Path(__file__).parent / "acoustic_worker.py"))
 PYTHON_PATH = os.environ.get("PYTHON_PATH", str(Path.home() / "music_env" / "bin" / "python3"))
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}

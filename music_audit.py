@@ -28,7 +28,7 @@ MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
 PLEX_HOST = os.environ.get("PLEX_HOST", "http://localhost:32400")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
-LOG_PATH = str(Path.home() / "music_audit.log")
+LOG_PATH = str(Path.home() / "logs/music_audit.log")
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}
 # --------------
 

@@ -1,0 +1,15 @@
+services:
+  playlist-engine:
+    build: .
+    container_name: playlist-engine
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./playlist_engine.py:/app/playlist_engine.py:ro
+      - /Users/agent/acoustic_features.db:/Users/agent/acoustic_features.db:ro
+      - /Users/agent/music_audit.db:/Users/agent/music_audit.db:ro
+      - ./.env:/app/.env:ro
+    environment:
+      - ACOUSTIC_DB=/Users/agent/acoustic_features.db
+      - GENRE_DB=/Users/agent/music_audit.db
+    restart: unless-stopped
