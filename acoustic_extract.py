@@ -26,11 +26,12 @@ load_dotenv(Path(__file__).parent / ".env")
 # --- CONFIG ---
 MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
 DB_PATH = os.environ.get("ACOUSTIC_DB", str(Path.home() / "acoustic_features.db"))
-LOG_PATH = str(Path.home() / "logs/acoustic_extract.log")
+LOG_PATH = str(Path(__file__).resolve().parent / "logs/acoustic_extract.log")
 WORKER_PATH = os.environ.get("WORKER_PATH", str(Path(__file__).parent / "acoustic_worker.py"))
 PYTHON_PATH = os.environ.get("PYTHON_PATH", str(Path.home() / "music_env" / "bin" / "python3"))
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}
 TIMEOUT_SECS = 300  # 5 min max per track -- catches hung files
+MAX_ATTEMPTS = 3  # errored tracks are retried on later runs until this many failures
 # --------------
 
 logging.basicConfig(
@@ -89,15 +90,38 @@ def init_db(conn):
     existing_cols = [row[1] for row in conn.execute("PRAGMA table_info(acoustic_features)").fetchall()]
     if "discogs_genres" not in existing_cols:
         conn.execute("ALTER TABLE acoustic_features ADD COLUMN discogs_genres TEXT")
+    if "attempts" not in existing_cols:
+        # Existing error rows start at 0, so each gets MAX_ATTEMPTS fresh retries
+        conn.execute("ALTER TABLE acoustic_features ADD COLUMN attempts INTEGER DEFAULT 0")
     conn.commit()
 
 
-def get_processed_paths(conn):
-    rows = conn.execute("SELECT file_path FROM acoustic_features").fetchall()
+def get_done_paths(conn):
+    """Paths to skip: successful rows, plus errors that have used up their retries."""
+    rows = conn.execute(
+        "SELECT file_path FROM acoustic_features WHERE error IS NULL OR attempts >= ?",
+        (MAX_ATTEMPTS,)
+    ).fetchall()
     return {row[0] for row in rows}
 
 
-def insert_features(cursor, file_path, ext, features, error=None):
+def get_attempts(conn):
+    """Failure counts for errored rows still eligible for retry."""
+    rows = conn.execute(
+        "SELECT file_path, attempts FROM acoustic_features WHERE error IS NOT NULL AND attempts < ?",
+        (MAX_ATTEMPTS,)
+    ).fetchall()
+    return {fp: (n or 0) for fp, n in rows}
+
+
+def music_root_available():
+    try:
+        return os.path.isdir(MUSIC_ROOT) and bool(os.listdir(MUSIC_ROOT))
+    except OSError:
+        return False
+
+
+def insert_features(cursor, file_path, ext, features, error=None, attempts=0):
     cursor.execute("""
         INSERT OR REPLACE INTO acoustic_features (
             file_path, file_ext,
@@ -109,7 +133,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
             spectral_complexity, dissonance, zero_crossing_rate, silence_rate,
             mfcc_1, mfcc_2, mfcc_3, mfcc_4, mfcc_5, mfcc_6,
             mfcc_7, mfcc_8, mfcc_9, mfcc_10, mfcc_11, mfcc_12,
-            duration_secs, error, discogs_genres
+            duration_secs, error, discogs_genres, attempts
         ) VALUES (
             ?, ?,
             ?, ?, ?, ?, ?,
@@ -120,7 +144,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
             ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
-            ?, ?, ?
+            ?, ?, ?, ?
         )
     """, (
         file_path, ext,
@@ -140,7 +164,7 @@ def insert_features(cursor, file_path, ext, features, error=None):
         features.get("mfcc_4"), features.get("mfcc_5"), features.get("mfcc_6"),
         features.get("mfcc_7"), features.get("mfcc_8"), features.get("mfcc_9"),
         features.get("mfcc_10"), features.get("mfcc_11"), features.get("mfcc_12"),
-        features.get("duration_secs"), error, features.get("discogs_genres")
+        features.get("duration_secs"), error, features.get("discogs_genres"), attempts
     ))
 
 
@@ -193,6 +217,37 @@ def walk_music_files(root):
                 yield os.path.join(dirpath, fname)
 
 
+STALE_PRUNE_MAX_FRACTION = 0.10
+
+
+def prune_stale_rows(conn):
+    """Delete feature rows whose file no longer exists (renamed or removed).
+
+    Runs before extraction so it still happens if a long run is killed.
+    Skips if the music root is missing or more than STALE_PRUNE_MAX_FRACTION
+    of rows look stale, so a dropped NAS mount can't wipe the DB.
+    """
+    if not os.path.isdir(MUSIC_ROOT) or not os.listdir(MUSIC_ROOT):
+        log.warning("Stale-row prune skipped: music root missing or empty")
+        return 0
+
+    rows = [fp for (fp,) in conn.execute("SELECT file_path FROM acoustic_features")]
+    stale = [fp for fp in rows if not os.path.exists(fp)]
+    if not stale:
+        return 0
+    if len(stale) > len(rows) * STALE_PRUNE_MAX_FRACTION:
+        log.warning(
+            f"Stale-row prune skipped: {len(stale)} of {len(rows)} rows look stale "
+            f"(over {STALE_PRUNE_MAX_FRACTION:.0%}); check the NAS mount"
+        )
+        return 0
+
+    conn.executemany("DELETE FROM acoustic_features WHERE file_path = ?", [(fp,) for fp in stale])
+    conn.commit()
+    log.info(f"Pruned {len(stale)} stale rows (files renamed or removed)")
+    return len(stale)
+
+
 def run():
     log.info("Starting acoustic feature extraction (subprocess mode)")
     log.info(f"Music root: {MUSIC_ROOT}")
@@ -207,12 +262,16 @@ def run():
     init_db(conn)
     cursor = conn.cursor()
 
-    processed = get_processed_paths(conn)
+    prune_stale_rows(conn)
+    processed = get_done_paths(conn)
+    attempts = get_attempts(conn)
     log.info(f"Already processed: {len(processed)} tracks (skipping these)")
+    log.info(f"Retrying {len(attempts)} previously errored tracks (max {MAX_ATTEMPTS} attempts)")
 
     total = 0
     errors = 0
     skipped = 0
+    retried_ok = 0
 
     for file_path in walk_music_files(MUSIC_ROOT):
         if file_path in processed:
@@ -223,11 +282,22 @@ def run():
         features, error = process_file(file_path)
 
         if error:
+            # A dropped NAS mount looks like "could not open" on every file.
+            # Stop instead of burning retry attempts on the rest of the library.
+            if not music_root_available():
+                log.error("Music root became unavailable mid-run; stopping without recording this error")
+                break
+            if not os.path.exists(file_path):
+                log.warning(f"File vanished during run, not recording: {file_path}")
+                continue
             errors += 1
-            log.warning(f"Error [{file_path}]: {error}")
-            insert_features(cursor, file_path, ext, {}, error=error)
+            n = attempts.get(file_path, 0) + 1
+            log.warning(f"Error (attempt {n}/{MAX_ATTEMPTS}) [{file_path}]: {error}")
+            insert_features(cursor, file_path, ext, {}, error=error, attempts=n)
         else:
             total += 1
+            if file_path in attempts:
+                retried_ok += 1
             insert_features(cursor, file_path, ext, features)
 
         if (total + errors) % 50 == 0:
@@ -239,6 +309,7 @@ def run():
     conn.commit()
     log.info(f"\n--- EXTRACTION COMPLETE ---")
     log.info(f"  Processed: {total}")
+    log.info(f"  Recovered on retry: {retried_ok}")
     log.info(f"  Errors: {errors}")
     log.info(f"  Skipped (already done): {skipped}")
     log.info(f"  DB saved to: {DB_PATH}")
