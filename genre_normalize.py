@@ -11,6 +11,7 @@ Run on processing machine:
 
 import os
 import re
+import json
 import sqlite3
 import logging
 from pathlib import Path
@@ -24,7 +25,7 @@ from mutagen.wave import WAVE
 
 # --- CONFIG ---
 DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
-LOG_PATH = str(Path.home() / "logs/genre_normalize.log")
+LOG_PATH = str(Path(__file__).resolve().parent / "logs/genre_normalize.log")
 # --------------
 
 logging.basicConfig(
@@ -439,6 +440,119 @@ GENRE_MAP = {
     "bollywood": "World",
     "kuduro": "World",
 
+    # EBM variants
+    "e.b.m": "EBM",
+    "techno body music": "EBM",
+    "minimal synth": "Coldwave",
+    "new romantic": "New Wave",
+
+    # House variants
+    "lofi house": "Lo-Fi House",
+    "hip house": "House",
+    "jackin house": "House",
+    "gospel house": "House",
+    "hard house": "House",
+
+    # Electronic variants
+    "bass music": "Bass",
+    "new electronic": "Electronic",
+    "pluggnb": "R&B",
+    "electro-disco": "Nu Disco",
+
+    # Drum & Bass variants
+    "intelligent dnb": "Drum & Bass",
+    "ambient jungle": "Jungle",
+    "atmospheric drum and bass": "Drum & Bass",
+    "liquid": "Drum & Bass",
+    "dnb": "Drum & Bass",
+    "d&b": "Drum & Bass",
+
+    # Rock variants
+    "math rock": "Math Rock",
+    "midwest emo": "Emo",
+    "gothic rock": "Post-Punk",
+
+    # Folk variants
+    "psychedelic folk": "Psychedelic Folk",
+
+    # Jazz variants
+    "hard bop": "Jazz",
+
+    # Soul / Funk variants
+    "sweet funk": "Funk",
+    "pop soul": "Soul",
+    "samba soul": "Brazilian",
+    "gospel": "Gospel",
+
+    # Misc legit
+    "sound collage": "Experimental",
+    "progressive": "Progressive Rock",
+    "oldschool": "Electronic",
+    "groovy": None,
+    "groove": None,
+    "underground": None,
+    "focus": None,
+    "chill": "Ambient",
+    "experim": "Experimental",
+
+    # Geographic names -- discard (Bandcamp city/country tags)
+    "berlin": None,
+    "new york": None,
+    "new york city": None,
+    "london": None,
+    "paris": None,
+    "milan": None,
+    "philadelphia": None,
+    "leipzig": None,
+    "santiago": None,
+    "washington": None,
+    "portugal": None,
+    "canada": None,
+    "réunion": None,
+    "reunion": None,
+    "switzerland": None,
+    "los angeles": None,
+    "chicago": None,
+    "detroit": None,
+    "glasgow": None,
+    "amsterdam": None,
+    "brussels": None,
+    "toronto": None,
+    "melbourne": None,
+    "tokyo": None,
+    "stockholm": None,
+
+    # Artist names used as tags -- discard
+    "surgeon": None,
+    "speedy j": None,
+    "luke slater": None,
+    "lady starlight": None,
+    "kmru": None,
+    "martyn": None,
+    "erosie": None,
+    "avalon emerson": None,
+    "roi perez": None,
+    "gerd janson": None,
+    "ryan elliott": None,
+    "anthony child": None,
+    "tom moth": None,
+    "konrad sprenger": None,
+    "oren ambarchi": None,
+    "phillip sollmann": None,
+    "altinbas": None,
+    "andré galluzzi": None,
+    "andre galluzzi": None,
+
+    # Label / venue names used as tags -- discard
+    "berghain": None,
+    "panorama bar": None,
+    "3024": None,
+    "omni": None,
+    "a-ton": None,
+    "broken transmission": None,
+    "archive": None,
+    "people & blogs": None,
+
     # Junk / Labels / Useless -- map to None to discard
     "other": None,
     "music": None,
@@ -575,8 +689,130 @@ GENRE_MAP = {
     "大滝詠一": None,
 }
 
+# Discogs sub-genre names (after the --- separator), lowercase keys.
+# Checked against GENRE_GROUPS so resolved canonicals appear as named pills.
+DISCOGS_SUBGENRE_MAP = {
+    # Electronic
+    "drum n bass":              "Drum & Bass",
+    "nu-disco":                 "Nu Disco",
+    "dark ambient":             "Dark Ambient",
+    "deep techno":              "Deep Techno",
+    "dungeon synth":            "Ambient",
+    "halftime":                 "Drum & Bass",
+    "industrial":               "Industrial",
+    "breakcore":                "Breakcore",
+    "progressive breaks":       "Breaks",
+    "euro-disco":               "Italo Disco",
+    "speed garage":             "UK Garage",
+    "trance":                   "Trance",
+    "berlin-school":            "Berlin School",
+    "ghetto":                   "Ghetto House",
+    "new beat":                 "New Beat",
+    "power electronics":        "Industrial",
+    "chiptune":                 "Chiptune",
+    "illbient":                 "Illbient",
+    "noise":                    "Noise",
+    "ebm":                      "EBM",
+    "freestyle":                "Electro",
+    "drone":                    "Drone",
+    "euro house":               "House",
+    "rhythmic noise":           "Industrial",
+    "tech trance":              "Trance",
+    "tropical house":           "House",
+    "goa trance":               "Psytrance",
+    "tribal house":             "House",
+    "bleep":                    "Bleep Techno",
+    "darkwave":                 "Coldwave",
+    "hard house":               "House",
+    "hardcore":                 "Hardcore",
+    "speedcore":                "Hardcore",
+    "tribal":                   "Electronic",
+    "beatdown":                 "Beatdown",
+    # Hip Hop
+    "cloud rap":                "Cloud Rap",
+    "gangsta":                  "Hip Hop",
+    "screw":                    "Screw Music",
+    "trap":                     "Trap",
+    "conscious":                "Conscious Hip Hop",
+    "dj battle tool":           None,
+    "hardcore hip-hop":         "Hardcore Hip Hop",
+    "jazzy hip-hop":            "Jazz Rap",
+    "bounce":                   "Bounce",
+    "cut-up":                   None,
+    "miami bass":               "Miami Bass",
+    # Soul / R&B
+    "new jack swing":           "New Jack Swing",
+    "neo soul":                 "Neo Soul",
+    "p.funk":                   "P-Funk",
+    "free funk":                "Funk",
+    "swingbeat":                "R&B",
+    "rhythm & blues":           "R&B",
+    "uk street soul":           "Soul",
+    # Rock
+    "heavy metal":              "Metal",
+    "no wave":                  "Post-Punk",
+    "dream pop":                "Dream Pop",
+    "arena rock":               "Rock",
+    "pop rock":                 "Rock",
+    "funeral doom metal":       "Metal",
+    "thrash":                   "Metal",
+    "coldwave":                 "Coldwave",
+    "deathrock":                "Post-Punk",
+    "ethereal":                 "Ethereal Wave",
+    "atmospheric black metal":  "Metal",
+    "depressive black metal":   "Metal",
+    "doom metal":               "Metal",
+    "post-metal":               "Metal",
+    "prog rock":                "Progressive Rock",
+    "pub rock":                 "Rock",
+    "rock & roll":              "Rock",
+    "speed metal":              "Metal",
+    "surf":                     "Rock",
+    "yé-yé":                    "Pop",
+    # Reggae
+    "lovers rock":              "Reggae",
+    "calypso":                  "World",
+    "ragga":                    "Reggae",
+    "reggae-pop":               "Reggae",
+    # Jazz
+    "hard bop":                 "Jazz",
+    "afro-cuban jazz":          "Afro-Cuban Jazz",
+    "bop":                      "Jazz",
+    "latin jazz":               "Latin Jazz",
+    "post bop":                 "Post-Bop",
+    # Latin
+    "mpb":                      "Brazilian",
+    "samba":                    "Brazilian",
+    "cumbia":                   "Latin",
+    # Classical
+    "impressionist":            "Classical",
+    "contemporary":             "Classical",
+    "neo-classical":            "Classical",
+    "modern":                   "Classical",
+    "post-modern":              "Classical",
+    # Pop
+    "vocal":                    None,
+    "k-pop":                    "K-Pop",
+    "kayōkyoku":                "J-Pop",
+    "schlager":                 "Pop",
+    "ballad":                   "Pop",
+    # Folk / World
+    "honky tonk":               "Country",
+    "indian classical":         "World",
+    "pacific":                  "World",
+    # Blues
+    "harmonica blues":          "Blues",
+    # Brass
+    "brass band":               "World",
+    # Non-Music
+    "audiobook":                None,
+    "dialogue":                 None,
+    "radioplay":                None,
+}
+
 # Delimiters to split multi-value genre strings
-SPLIT_PATTERN = re.compile(r'[;|/\\]')
+# Comma included to handle Bandcamp-style tags: "electronic, Berlin, techno"
+SPLIT_PATTERN = re.compile(r'[;|/\\,]')
 
 # These are clearly label names or non-genre strings to discard even if not in map
 LABEL_PATTERNS = [
@@ -613,12 +849,30 @@ def normalize_genre(raw):
             continue
 
         key = part.lower().strip()
+
+        # Handle Discogs-style "Parent---SubGenre" tags.
+        # Check GENRE_MAP then DISCOGS_SUBGENRE_MAP on the sub-genre key.
+        # If neither matches, skip rather than storing the raw "Parent---SubGenre" string.
+        if "---" in key:
+            sub_key = key.split("---", 1)[1].strip()
+            if sub_key in GENRE_MAP:
+                canonical = GENRE_MAP[sub_key]
+                if canonical:
+                    results.add(canonical)
+                continue
+            if sub_key in DISCOGS_SUBGENRE_MAP:
+                canonical = DISCOGS_SUBGENRE_MAP[sub_key]
+                if canonical:
+                    results.add(canonical)
+                continue
+            log.debug(f"Unknown Discogs sub-genre (skipped): '{part}'")
+            continue
+
         if key in GENRE_MAP:
             canonical = GENRE_MAP[key]
             if canonical:
                 results.add(canonical)
         else:
-            # Not in map -- keep as-is but title-case it, log it
             log.debug(f"Unmapped genre: '{part}'")
             results.add(part.strip())
 
@@ -703,16 +957,23 @@ def run():
     init_genre_table(conn)
     cursor = conn.cursor()
 
-    tracks = conn.execute("SELECT id, file_path FROM tracks").fetchall()
+    # music_audit.py stores every genre value in tracks.raw_genres, so files are
+    # only opened for rows it hasn't filled in yet
+    tracks = conn.execute("SELECT id, file_path, raw_genres FROM tracks").fetchall()
     log.info(f"Processing {len(tracks)} tracks")
 
     total = 0
     no_genre = 0
+    read_from_file = 0
     unmapped = set()
     genre_counts = {}
 
-    for i, (track_id, file_path) in enumerate(tracks):
-        raw_genres = get_raw_genres(file_path)
+    for i, (track_id, file_path, stored) in enumerate(tracks):
+        if stored is not None:
+            raw_genres = json.loads(stored)
+        else:
+            raw_genres = get_raw_genres(file_path)
+            read_from_file += 1
 
         if not raw_genres:
             no_genre += 1
@@ -747,6 +1008,7 @@ def run():
     log.info("\n--- NORMALIZATION COMPLETE ---")
     log.info(f"  Tracks with at least one genre: {total}")
     log.info(f"  Tracks with no genre found: {no_genre}")
+    log.info(f"  Read from file (no stored genres): {read_from_file}")
     log.info(f"  Unmapped genre values (kept as-is): {len(unmapped)}")
 
     log.info("\n--- CANONICAL GENRE COUNTS ---")

@@ -159,6 +159,13 @@ CANONICAL_TO_DISCOGS = {
     "Southern Soul":        ["Funk / Soul---Soul", "Funk / Soul---Rhythm & Blues"],
     "Classical":        ["Classical---"],
     "Blues":            ["Blues---"],
+    # Newly resolved canonicals from Discogs sub-genre tags
+    "EBM":              ["Electronic---EBM"],
+    "Beatdown":         ["Electronic---Beatdown"],
+    "Screw Music":      ["Hip Hop---Screw"],
+    "New Jack Swing":   ["Funk / Soul---RnB/Swing", "Funk / Soul---Swingbeat"],
+    "Neo Soul":         ["Funk / Soul---Neo Soul"],
+    "Bounce":           ["Hip Hop---Bounce"],
 }
 
 app = Flask(__name__)
@@ -178,10 +185,11 @@ GENRE_GROUPS = [
     ("Breaks",          ["Breaks", "Broken Beat", "Breakstep"]),
     ("Bass / Club",     ["Bass", "Dubstep", "Post-Dubstep", "Grime", "UK Garage", "UK Funky",
                          "Future Bass", "Baltimore Club", "Juke", "Deconstructed Club",
-                         "Ghettotech", "2-Step", "Gabber", "Future Garage", "New Beat"]),
+                         "Ghettotech", "2-Step", "Gabber", "Future Garage", "New Beat",
+                         "Hardcore", "Beatdown"]),
     ("IDM / Ambient",   ["IDM", "Ambient", "Dark Ambient", "Berlin School", "Drone",
                          "Hauntology", "Field Recording", "Glitch Hop", "Electroacoustic",
-                         "Minimal", "Noise"]),
+                         "Minimal", "Noise", "Chiptune", "Experimental"]),
     ("Trance",          ["Trance", "Psytrance", "Spacesynth"]),
     ("Electro",         ["Electro", "Synth", "French Electro"]),
     ("Disco / Boogie",  ["Disco", "Nu Disco", "Italo Disco", "Dark Disco",
@@ -190,7 +198,7 @@ GENRE_GROUPS = [
     ("Vaporwave",       ["Vaporwave", "Chillwave", "Synthwave", "Mallsoft", "Slushwave",
                          "Chillsynth", "Future Funk", "Vaportrap",
                          "Utopian Virtual", "Hypnagogic Pop"]),
-    ("Synthpop",        ["Synthpop", "New Wave", "Coldwave", "Minimal Wave", "Ebm",
+    ("Synthpop",        ["Synthpop", "New Wave", "Coldwave", "Minimal Wave", "EBM",
                          "Electropop", "Dance-Punk", "Dance-Rock", "Ethereal Wave",
                          "Witch House"]),
     ("Hip Hop",         ["Hip Hop", "Abstract Hip Hop", "Conscious Hip Hop",
@@ -198,15 +206,16 @@ GENRE_GROUPS = [
                          "Jazz Rap", "Lo-Fi Hip Hop", "Comedy Hip Hop", "Cloud Rap",
                          "Crunk", "Dirty South", "Political Hip Hop", "Pop Rap",
                          "Southern Hip Hop", "Underground Hip Hop", "West Coast Hip Hop",
-                         "Trap", "Miami Bass", "Bounce", "Hip Hop Soul", "Freestyle"]),
-    ("Soul / R&B",      ["Soul", "R&B", "Neo Soul", "Smooth Soul", "Southern Soul",
-                         "Urban", "Quiet Storm", "Jazz Funk", "Swing"]),
+                         "Trap", "Miami Bass", "Bounce", "Hip Hop Soul", "Freestyle",
+                         "Screw Music"]),
+    ("Soul / R&B",      ["Soul", "R&B", "Neo Soul", "New Jack Swing", "Smooth Soul",
+                         "Southern Soul", "Urban", "Quiet Storm", "Jazz Funk", "Swing"]),
     ("Rock",            ["Rock", "Alternative Rock", "Art Rock", "Classic Rock",
                          "Indie Rock", "Experimental Rock", "Folk Rock", "Garage Rock",
                          "Glam Rock", "Hard Rock", "Instrumental Rock", "Krautrock",
                          "Noise Rock", "Post-Rock", "Psychedelic Rock", "Slacker Rock",
                          "Comedy Rock", "Anatolian Rock", "Progressive Rock", "Soft Rock",
-                         "Jazz Rock", "Surf", "Rap Rock"]),
+                         "Jazz Rock", "Surf", "Rap Rock", "Math Rock"]),
     ("Punk / Metal",    ["Punk", "Hardcore Punk", "Post-Punk", "Art Punk", "Pop Punk",
                          "Punk Rock", "Metal", "Sludge Metal"]),
     ("Alternative",     ["Alternative", "Indie", "Indie Pop", "Indie Surf", "Shoegaze",
@@ -221,15 +230,15 @@ GENRE_GROUPS = [
                          "Electroacoustic", "New Age"]),
     ("Folk / Country",  ["Folk", "Folk Pop", "Alternative Country", "Country",
                          "Country Rock", "Americana", "Western", "French Chanson",
-                         "Singer-Songwriter", "Mpb", "Brazilian"]),
-    ("Pop",             ["Pop", "Art Pop", "Indie Pop", "J-Pop", "City Pop", "Power Pop",
-                         "Sunshine Pop", "Yacht Rock", "AOR", "Mod", "Mod Beat"]),
+                         "Singer-Songwriter", "Mpb", "Brazilian", "Psychedelic Folk"]),
+    ("Pop",             ["Pop", "Art Pop", "Indie Pop", "J-Pop", "K-Pop", "City Pop",
+                         "Power Pop", "Sunshine Pop", "Yacht Rock", "AOR", "Mod", "Mod Beat"]),
     ("Reggae",          ["Reggae", "Ska", "Dub", "Reggaeton"]),
     ("Blues",           ["Blues"]),
     ("World",           ["World", "Latin", "Afrobeat", "Japanese Percussion"]),
     ("Lounge / Library",["Lounge", "Easy Listening", "Library Music", "Exotica"]),
     ("Other",           ["Comedy", "Spoken Word", "Soundtrack", "A Cappella",
-                         "Children's", "Oldies", "Instrumental", "Cabaret"]),
+                         "Children's", "Oldies", "Instrumental", "Cabaret", "Gospel"]),
 ]
 _GROUPED_GENRES = {g for _, genres in GENRE_GROUPS for g in genres}
 
@@ -585,6 +594,17 @@ HTML = """
     </div>
   </div>
 
+  <div class="section-title">Record Labels</div>
+  <div class="field">
+    <label>Filter by label &mdash; type to search, click to select</label>
+    <input type="text" id="label-search" placeholder="e.g. Warp, Blue Note, Stones Throw..."
+           oninput="filterLabels(this.value)" autocomplete="off" style="margin-bottom:8px">
+    <div class="genre-grid" id="label-grid">
+      <!-- populated by JS -->
+    </div>
+    <div id="label-count" style="font-size:10px;color:var(--text-dim);margin-top:6px;letter-spacing:0.1em;"></div>
+  </div>
+
   <div class="section-title">Rhythm</div>
   <div class="grid">
     <div class="field">
@@ -675,6 +695,8 @@ HTML = """
 
 <script>
 const GENRE_GROUPS = {{ genre_groups|tojson }};
+const ALL_LABELS = {{ all_labels|tojson }};
+const LABEL_MIN_PILL_COUNT = {{ label_min_pill_count }};
 let previewTracks = [];
 
 // Build genre pills grouped by category
@@ -694,11 +716,51 @@ GENRE_GROUPS.forEach(([groupName, genres]) => {
   });
 });
 
+// Build label pills
+const labelGrid = document.getElementById('label-grid');
+const labelCountEl = document.getElementById('label-count');
+
+ALL_LABELS.forEach(([name, count]) => {
+  const pill = document.createElement('div');
+  pill.className = 'genre-pill';
+  pill.textContent = name;
+  pill.dataset.label = name;
+  pill.dataset.count = count;
+  pill.style.display = count >= LABEL_MIN_PILL_COUNT ? '' : 'none';
+  pill.onclick = () => pill.classList.toggle('selected');
+  labelGrid.appendChild(pill);
+});
+
+function updateLabelCount() {
+  const visible = [...labelGrid.querySelectorAll('.genre-pill')].filter(p => p.style.display !== 'none').length;
+  const total = ALL_LABELS.length;
+  labelCountEl.textContent = visible < total
+    ? `Showing ${visible} of ${total} labels — type to search more`
+    : `${total} labels`;
+}
+updateLabelCount();
+
+function filterLabels(query) {
+  const q = query.trim().toLowerCase();
+  labelGrid.querySelectorAll('.genre-pill').forEach(pill => {
+    const name = pill.dataset.label.toLowerCase();
+    const count = parseInt(pill.dataset.count, 10);
+    if (!q) {
+      pill.style.display = count >= LABEL_MIN_PILL_COUNT ? '' : 'none';
+    } else {
+      pill.style.display = name.includes(q) ? '' : 'none';
+    }
+  });
+  updateLabelCount();
+}
+
 function getParams() {
-  const selected = [...document.querySelectorAll('.genre-pill.selected')].map(p => p.dataset.genre);
+  const selected = [...document.querySelectorAll('#genre-grid .genre-pill.selected')].map(p => p.dataset.genre);
+  const selectedLabels = [...document.querySelectorAll('#label-grid .genre-pill.selected')].map(p => p.dataset.label);
   return {
     playlist_name: document.getElementById('playlist_name').value,
     genres: selected,
+    labels: selectedLabels,
     bpm_min: parseFloat(document.getElementById('bpm_min').value),
     bpm_max: parseFloat(document.getElementById('bpm_max').value),
     dance_min: parseFloat(document.getElementById('dance_min').value),
@@ -719,8 +781,8 @@ function setStatus(msg, type) {
 
 async function preview() {
   const params = getParams();
-  if (params.genres.length === 0) {
-    setStatus('Select at least one genre.', 'error');
+  if (params.genres.length === 0 && params.labels.length === 0) {
+    setStatus('Select at least one genre or label.', 'error');
     return;
   }
   setStatus('Querying...', 'loading');
@@ -797,6 +859,8 @@ async function pushToPlex() {
 
 function reset() {
   document.querySelectorAll('.genre-pill.selected').forEach(p => p.classList.remove('selected'));
+  document.getElementById('label-search').value = '';
+  filterLabels('');
   document.getElementById('results').innerHTML = '';
   document.getElementById('status').style.display = 'none';
   document.getElementById('push-btn').style.display = 'none';
@@ -808,6 +872,25 @@ function reset() {
 """
 
 
+LABEL_MIN_PILL_COUNT = 50  # labels below this count are hidden until searched
+
+def get_labels():
+    """Return all canonical labels with track counts, sorted descending."""
+    try:
+        conn = sqlite3.connect(GENRE_DB)
+        rows = conn.execute("""
+            SELECT canonical_label, COUNT(*) as cnt
+            FROM track_labels
+            WHERE canonical_label IS NOT NULL
+            GROUP BY canonical_label
+            ORDER BY cnt DESC
+        """).fetchall()
+        conn.close()
+        return [(label, cnt) for label, cnt in rows]
+    except Exception:
+        return []
+
+
 def get_genres():
     conn = sqlite3.connect(GENRE_DB)
     rows = conn.execute("""
@@ -817,7 +900,7 @@ def get_genres():
         GROUP BY canonical_genre
     """).fetchall()
     conn.close()
-    available = {row[0] for row in rows if row[1] >= 10}
+    available = {row[0] for row in rows if row[1] >= 5}
 
     grouped = []
     seen = set()
@@ -869,6 +952,7 @@ def _passes_discogs_filter(discogs_genres_json, target_styles, min_confidence):
 
 def query_tracks(params):
     genres = params.get("genres", [])
+    labels = params.get("labels", [])
     bpm_min = params.get("bpm_min", 0)
     bpm_max = params.get("bpm_max", 300)
     dance_min = params.get("dance_min", 0)
@@ -887,8 +971,23 @@ def query_tracks(params):
     }
     order = sort_map.get(sort_by, "RANDOM()")
 
-    # Build genre filter using track_genres table from genre DB
-    genre_placeholders = ",".join("?" * len(genres))
+    genre_join = ""
+    genre_clause = ""
+    genre_params = []
+    if genres:
+        genre_placeholders = ",".join("?" * len(genres))
+        genre_join = "JOIN gdb.track_genres tg ON tg.file_path = af.file_path"
+        genre_clause = f"AND tg.canonical_genre IN ({genre_placeholders})"
+        genre_params = genres
+
+    label_join = ""
+    label_clause = ""
+    label_params = []
+    if labels:
+        label_placeholders = ",".join("?" * len(labels))
+        label_join = "JOIN gdb.track_labels tl ON tl.file_path = af.file_path"
+        label_clause = f"AND tl.canonical_label IN ({label_placeholders})"
+        label_params = labels
 
     # Attach genre DB to acoustic DB connection
     conn = sqlite3.connect(ACOUSTIC_DB)
@@ -914,18 +1013,20 @@ def query_tracks(params):
             af.discogs_genres
         FROM acoustic_features af
         JOIN gdb.tracks t ON t.file_path = af.file_path
-        JOIN gdb.track_genres tg ON tg.file_path = af.file_path
+        {genre_join}
+        {label_join}
         WHERE af.bpm BETWEEN ? AND ?
           AND af.danceability >= ?
           AND af.energy >= ?
           AND af.error IS NULL
           {mood_clause}
-          AND tg.canonical_genre IN ({genre_placeholders})
+          {genre_clause}
+          {label_clause}
         ORDER BY {order}
         LIMIT ?
     """
 
-    base_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genres + [fetch_limit]
+    base_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genre_params + label_params + [fetch_limit]
 
     rows = conn.execute(query, base_params).fetchall()
 
@@ -934,15 +1035,17 @@ def query_tracks(params):
         SELECT COUNT(DISTINCT af.file_path)
         FROM acoustic_features af
         JOIN gdb.tracks t ON t.file_path = af.file_path
-        JOIN gdb.track_genres tg ON tg.file_path = af.file_path
+        {genre_join}
+        {label_join}
         WHERE af.bpm BETWEEN ? AND ?
           AND af.danceability >= ?
           AND af.energy >= ?
           AND af.error IS NULL
           {mood_clause}
-          AND tg.canonical_genre IN ({genre_placeholders})
+          {genre_clause}
+          {label_clause}
     """
-    count_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genres
+    count_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genre_params + label_params
     total = conn.execute(count_query, count_params).fetchone()[0]
 
     conn.close()
@@ -978,29 +1081,45 @@ def query_tracks(params):
 
 
 def _spread_artists(tracks):
-    """Reorder tracks so no two consecutive tracks share the same artist where possible."""
+    """Reorder tracks to spread artists across the playlist.
+
+    Uses a cooldown window that scales with artist diversity: with many artists
+    the same artist won't appear again for several tracks; with few artists it
+    falls back gracefully rather than blocking placement.
+    """
     from collections import deque
     buckets = {}
     for t in tracks:
         buckets.setdefault(t["artist"], deque()).append(t)
-    order = sorted(buckets, key=lambda a: len(buckets[a]), reverse=True)
-    queues = [buckets[a] for a in order]
+
+    # How many tracks to wait before repeating an artist.
+    # Scales with diversity but caps at 4 to stay practical with small pools.
+    cooldown = min(4, max(1, len(buckets) - 1))
+
     result = []
-    while any(queues):
+    recent = []  # artists placed in the last `cooldown` slots
+
+    while buckets:
         placed = False
-        last_artist = result[-1]["artist"] if result else None
-        for q in queues:
-            if q and q[0]["artist"] != last_artist:
+        candidates = sorted(buckets.items(), key=lambda x: -len(x[1]))
+        for artist, q in candidates:
+            if artist not in recent[-cooldown:]:
                 result.append(q.popleft())
-                queues.sort(key=lambda x: -len(x))
+                recent.append(artist)
+                if not q:
+                    del buckets[artist]
                 placed = True
                 break
         if not placed:
-            for q in queues:
+            # Every remaining artist is in cooldown — just take the most available
+            for artist, q in candidates:
                 if q:
                     result.append(q.popleft())
-                    queues.sort(key=lambda x: -len(x))
+                    recent.append(artist)
+                    if not q:
+                        del buckets[artist]
                     break
+
     return result
 
 
@@ -1067,7 +1186,13 @@ def push_playlist_to_plex(name, tracks):
 @app.route("/")
 def index():
     genre_groups = get_genres()
-    return render_template_string(HTML, genre_groups=genre_groups)
+    all_labels = get_labels()
+    return render_template_string(
+        HTML,
+        genre_groups=genre_groups,
+        all_labels=all_labels,
+        label_min_pill_count=LABEL_MIN_PILL_COUNT,
+    )
 
 
 @app.route("/preview", methods=["POST"])
@@ -1112,5 +1237,5 @@ def push():
 
 
 if __name__ == "__main__":
-    print("Starting Playlist Engine at http://localhost:5000")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    print("Starting Playlist Engine at http://localhost:5005")
+    app.run(host="0.0.0.0", port=5005, debug=False)

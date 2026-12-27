@@ -8,3 +8,8 @@ __pycache__/
 .env.*
 !.env.example
 models/
+logs/
+*.db.bak*
+*.db.pre_*
+*.pre-*
+*_results*.json

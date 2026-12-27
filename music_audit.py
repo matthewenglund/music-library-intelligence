@@ -10,6 +10,7 @@ Run on the machine that has access to both the music files and Plex:
 """
 
 import os
+import json
 import sqlite3
 import requests
 import logging
@@ -28,7 +29,7 @@ MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/Volumes/data/media/music")
 PLEX_HOST = os.environ.get("PLEX_HOST", "http://localhost:32400")
 PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 DB_PATH = os.environ.get("GENRE_DB", str(Path.home() / "music_audit.db"))
-LOG_PATH = str(Path.home() / "logs/music_audit.log")
+LOG_PATH = str(Path(__file__).resolve().parent / "logs/music_audit.log")
 SUPPORTED_EXTENSIONS = {".flac", ".mp3", ".wav"}
 # --------------
 
@@ -55,6 +56,7 @@ def init_db(conn):
             album_artist TEXT,
             year TEXT,
             genre TEXT,
+            label TEXT,
             musicbrainz_track_id TEXT,
             musicbrainz_release_id TEXT,
             musicbrainz_artist_id TEXT,
@@ -76,6 +78,18 @@ def init_db(conn):
         CREATE INDEX IF NOT EXISTS idx_artist ON tracks(artist);
         CREATE INDEX IF NOT EXISTS idx_has_genre ON tracks(has_genre);
     """)
+    # Migration: add label column to existing databases
+    existing_cols = [row[1] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()]
+    if "label" not in existing_cols:
+        conn.execute("ALTER TABLE tracks ADD COLUMN label TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_label ON tracks(label)")
+        log.info("Migrated: added label column to tracks table")
+    # Migration: file size/mtime let unchanged files skip the tag read on later runs;
+    # raw_genres (JSON list of every genre value) lets genre_normalize.py work from the DB
+    for col, coltype in (("file_mtime", "REAL"), ("file_size", "INTEGER"), ("raw_genres", "TEXT")):
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {coltype}")
+            log.info(f"Migrated: added {col} column to tracks table")
     conn.commit()
 
 
@@ -84,12 +98,14 @@ def read_flac_tags(path):
         audio = FLAC(path)
         info = audio.info
         return {
+            "raw_genres": list(audio.get("genre") or []),
             "title": (audio.get("title") or [None])[0],
             "artist": (audio.get("artist") or [None])[0],
             "album": (audio.get("album") or [None])[0],
             "album_artist": (audio.get("albumartist") or [None])[0],
             "year": (audio.get("date") or [None])[0],
             "genre": (audio.get("genre") or [None])[0],
+            "label": (audio.get("organization") or audio.get("label") or audio.get("publisher") or [None])[0],
             "musicbrainz_track_id": (audio.get("musicbrainz_trackid") or [None])[0],
             "musicbrainz_release_id": (audio.get("musicbrainz_albumid") or [None])[0],
             "musicbrainz_artist_id": (audio.get("musicbrainz_artistid") or [None])[0],
@@ -116,13 +132,16 @@ def read_mp3_tags(path):
                 return None
             return str(frame) if not hasattr(frame, "text") else frame.text[0] if frame.text else None
 
+        tcon = tags.get("TCON")
         return {
+            "raw_genres": [] if tcon is None else list(tcon.text) if hasattr(tcon, "text") else [str(tcon)],
             "title": get_tag("TIT2"),
             "artist": get_tag("TPE1"),
             "album": get_tag("TALB"),
             "album_artist": get_tag("TPE2"),
 	    "year": str(get_tag("TDRC") or get_tag("TYER") or ""),
             "genre": get_tag("TCON"),
+            "label": get_tag("TPUB"),
             "musicbrainz_track_id": get_tag("UFID:http://musicbrainz.org") or get_tag("TXXX:MusicBrainz Track Id"),
             "musicbrainz_release_id": get_tag("TXXX:MusicBrainz Album Id"),
             "musicbrainz_artist_id": get_tag("TXXX:MusicBrainz Artist Id"),
@@ -147,13 +166,16 @@ def read_wav_tags(path):
                 return None
             return frame.text[0] if hasattr(frame, "text") and frame.text else str(frame)
 
+        tcon = tags.get("TCON")
         return {
+            "raw_genres": [] if tcon is None else list(tcon.text) if hasattr(tcon, "text") else [str(tcon)],
             "title": get_tag("TIT2"),
             "artist": get_tag("TPE1"),
             "album": get_tag("TALB"),
             "album_artist": get_tag("TPE2"),
             "year": str(get_tag("TDRC") or get_tag("TYER") or ""),
             "genre": get_tag("TCON"),
+            "label": get_tag("TPUB"),
             "musicbrainz_track_id": None,
             "musicbrainz_release_id": None,
             "musicbrainz_artist_id": None,
@@ -181,10 +203,11 @@ def fetch_plex_library(host, token):
     """Fetch all music tracks from Plex and return a dict keyed by file path."""
     headers = {"X-Plex-Token": token, "Accept": "application/json"}
     plex_tracks = {}
+    ok = True
 
     try:
         # Get all music library sections
-        r = requests.get(f"{host}/library/sections", headers=headers, timeout=10)
+        r = requests.get(f"{host}/library/sections", headers=headers, timeout=30)
         r.raise_for_status()
         sections = r.json()["MediaContainer"]["Directory"]
         music_sections = [s for s in sections if s["type"] == "artist"]
@@ -232,17 +255,59 @@ def fetch_plex_library(host, token):
 
     except Exception as e:
         log.error(f"Plex API error: {e}")
+        ok = False
 
     log.info(f"Total Plex tracks fetched: {len(plex_tracks)}")
-    return plex_tracks
+    return plex_tracks, ok
 
 
 def walk_music_files(root):
+    """Yield (path, mtime, size) for every supported file. A stat is cheap over
+    SMB compared with opening the file to read its tags."""
     for dirpath, _, filenames in os.walk(root):
         for fname in filenames:
             ext = Path(fname).suffix.lower()
             if ext in SUPPORTED_EXTENSIONS:
-                yield os.path.join(dirpath, fname)
+                path = os.path.join(dirpath, fname)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                yield path, st.st_mtime, st.st_size
+
+
+STALE_PRUNE_MAX_FRACTION = 0.10
+
+
+def prune_stale_tracks(conn, seen_paths):
+    """Delete rows whose file no longer exists (renamed or removed).
+
+    Guarded so a dropped NAS mount or a partial walk can't wipe the DB:
+    skips entirely if the music root is missing, the walk saw nothing, or
+    more than STALE_PRUNE_MAX_FRACTION of rows look stale.
+    """
+    if not os.path.isdir(MUSIC_ROOT) or not seen_paths:
+        log.warning("Stale-row prune skipped: music root missing or walk found no files")
+        return 0
+
+    rows = [fp for (fp,) in conn.execute("SELECT file_path FROM tracks")]
+    stale = [fp for fp in rows if fp not in seen_paths and not os.path.exists(fp)]
+    if not stale:
+        return 0
+    if len(stale) > len(rows) * STALE_PRUNE_MAX_FRACTION:
+        log.warning(
+            f"Stale-row prune skipped: {len(stale)} of {len(rows)} rows look stale "
+            f"(over {STALE_PRUNE_MAX_FRACTION:.0%}); check the NAS mount"
+        )
+        return 0
+
+    conn.executemany("DELETE FROM tracks WHERE file_path = ?", [(fp,) for fp in stale])
+    for table in ("track_genres", "track_labels"):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            conn.executemany(f"DELETE FROM {table} WHERE file_path = ?", [(fp,) for fp in stale])
+    conn.commit()
+    log.info(f"Pruned {len(stale)} stale rows (files renamed or removed)")
+    return len(stale)
 
 
 def run_audit():
@@ -255,17 +320,59 @@ def run_audit():
 
     # Fetch Plex data first
     log.info("Fetching Plex library metadata...")
-    plex_tracks = fetch_plex_library(PLEX_HOST, PLEX_TOKEN)
+    plex_tracks, plex_ok = fetch_plex_library(PLEX_HOST, PLEX_TOKEN)
+
+    # A failed or partial Plex fetch must not blank out existing Plex data
+    # (2026-10-30: a timeout wiped every plex_rating_key and broke playlist push)
+    previous_plex = {}
+    if not plex_ok:
+        log.warning("Plex fetch incomplete; keeping existing Plex data for tracks not fetched")
+        previous_plex = {
+            fp: {"plex_genre": g, "plex_rating_key": rk}
+            for fp, g, rk in conn.execute(
+                "SELECT file_path, plex_genre, plex_rating_key FROM tracks WHERE plex_rating_key IS NOT NULL AND plex_rating_key != ''"
+            )
+        }
+
+    # Files whose size and mtime match the last run keep their stored tags;
+    # only new or changed files are opened.
+    known = {
+        fp: (mtime, size, has_genre)
+        for fp, mtime, size, has_genre in conn.execute(
+            "SELECT file_path, file_mtime, file_size, has_genre FROM tracks WHERE raw_genres IS NOT NULL"
+        )
+    }
 
     # Walk files and insert
     total = 0
     skipped = 0
     no_genre = 0
     plex_matched = 0
+    unchanged = 0
 
     cursor = conn.cursor()
+    seen_paths = set()
 
-    for file_path in walk_music_files(MUSIC_ROOT):
+    for file_path, mtime, size in walk_music_files(MUSIC_ROOT):
+        seen_paths.add(file_path)
+
+        prev = known.get(file_path)
+        if prev and prev[0] == mtime and prev[1] == size:
+            plex_data = plex_tracks.get(file_path) or previous_plex.get(file_path, {})
+            if plex_data:
+                plex_matched += 1
+            if not prev[2]:
+                no_genre += 1
+            cursor.execute(
+                "UPDATE tracks SET plex_matched = ?, plex_genre = ?, plex_rating_key = ? WHERE file_path = ?",
+                (1 if plex_data else 0, plex_data.get("plex_genre"), plex_data.get("plex_rating_key"), file_path),
+            )
+            unchanged += 1
+            total += 1
+            if total % 5000 == 0:
+                conn.commit()
+            continue
+
         tags = read_tags(file_path)
         if tags is None:
             skipped += 1
@@ -277,7 +384,7 @@ def run_audit():
         if not has_genre:
             no_genre += 1
 
-        plex_data = plex_tracks.get(file_path, {})
+        plex_data = plex_tracks.get(file_path) or previous_plex.get(file_path, {})
         matched = 1 if plex_data else 0
         if matched:
             plex_matched += 1
@@ -286,19 +393,22 @@ def run_audit():
             cursor.execute("""
                 INSERT OR REPLACE INTO tracks (
                     file_path, file_ext, title, artist, album, album_artist,
-                    year, genre, musicbrainz_track_id, musicbrainz_release_id,
+                    year, genre, label, musicbrainz_track_id, musicbrainz_release_id,
                     musicbrainz_artist_id, duration_secs, bitrate_kbps, sample_rate,
-                    has_genre, plex_matched, plex_genre, plex_rating_key
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    has_genre, plex_matched, plex_genre, plex_rating_key,
+                    file_mtime, file_size, raw_genres
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 file_path, ext,
                 tags.get("title"), tags.get("artist"), tags.get("album"),
                 tags.get("album_artist"), tags.get("year"), genre,
+                tags.get("label"),
                 tags.get("musicbrainz_track_id"), tags.get("musicbrainz_release_id"),
                 tags.get("musicbrainz_artist_id"), tags.get("duration_secs"),
                 tags.get("bitrate_kbps"), tags.get("sample_rate"),
                 has_genre, matched,
-                plex_data.get("plex_genre"), plex_data.get("plex_rating_key")
+                plex_data.get("plex_genre"), plex_data.get("plex_rating_key"),
+                mtime, size, json.dumps(tags.get("raw_genres") or [])
             ))
         except Exception as e:
             log.warning(f"DB insert error for {file_path}: {e}")
@@ -311,6 +421,7 @@ def run_audit():
             log.info(f"  Processed {total} tracks...")
 
     conn.commit()
+    pruned = prune_stale_tracks(conn, seen_paths)
 
     # Summary
     genre_coverage = ((total - no_genre) / total * 100) if total > 0 else 0
@@ -318,12 +429,14 @@ def run_audit():
 
     summary = {
         "total_tracks": total,
+        "unchanged_not_reread": unchanged,
         "skipped_files": skipped,
         "tracks_with_genre": total - no_genre,
         "tracks_without_genre": no_genre,
         "genre_coverage_pct": f"{genre_coverage:.1f}",
         "plex_matched_tracks": plex_matched,
         "plex_match_rate_pct": f"{plex_match_rate:.1f}",
+        "stale_rows_pruned": pruned,
     }
 
     for k, v in summary.items():

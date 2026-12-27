@@ -11,6 +11,8 @@ Run:
 """
 
 import os
+import collections
+import re
 import json
 import sqlite3
 import logging
@@ -32,7 +34,7 @@ PLEX_TOKEN = os.environ.get("PLEX_TOKEN", "")
 PLEX_MUSIC_SECTION = os.environ.get("PLEX_MUSIC_SECTION", "3")
 DISCOGS_THRESHOLD = float(os.environ.get("TAG_DISCOGS_THRESHOLD", "0.25"))
 
-LOG_PATH = str(Path.home() / "logs/plex_tag_writer.log")
+LOG_PATH = str(Path(__file__).resolve().parent / "logs/plex_tag_writer.log")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -58,7 +60,10 @@ def load_tracks(genre_conn, acoustic_conn):
             try:
                 items = json.loads(discogs_json)
                 if items and items[0].get("confidence", 0) >= DISCOGS_THRESHOLD:
-                    discogs_top = items[0]["genre"]
+                    # Discogs EffNet model labels are formatted "Genre---Style";
+                    # only the specific style (or the genre, if no style) is useful as a tag.
+                    raw_label = items[0]["genre"]
+                    discogs_top = raw_label.split("---")[-1] if raw_label else raw_label
             except (ValueError, KeyError):
                 pass
         acoustic[fp] = {"bpm": bpm, "discogs_top": discogs_top}
@@ -98,6 +103,9 @@ def read_existing_tags(file_path):
     return None, None
 
 
+WRITABLE_EXTENSIONS = {".flac", ".mp3"}
+
+
 def write_tags(file_path, genre=None, bpm=None):
     ext = Path(file_path).suffix.lower()
     written = False
@@ -131,6 +139,79 @@ def write_tags(file_path, genre=None, bpm=None):
     return written
 
 
+_COMMA_SEMI_PIPE_RE = re.compile(r'\s*[,;|]\s*')
+_SPACED_SLASH_RE = re.compile(r'\s+/\s+')
+_BARE_SLASH_RE = re.compile(r'/')
+
+
+def split_genre_value(g):
+    """Split a single genre tag value into its component genres, without
+    breaking legitimate compound genre names that happen to contain a bare
+    slash (e.g. "Electronica/Dance", "R&B/Soul", "Singer/Songwriter").
+
+    Comma, semicolon, pipe, and spaced slash (' / ') are always treated as
+    list separators -- a survey of this library found no legitimate genre
+    name using any of those forms. A bare slash ('/', no surrounding
+    whitespace)
+    is only treated as a separator when it would produce 3+ segments, since
+    two-segment bare-slash values are usually a single canonical genre name
+    (this is exactly the pattern that caused the "Singer/Songwriter" ->
+    "Singer" + "Songwriter" fragmentation bug fixed in genre_patch.py).
+    """
+    parts = _COMMA_SEMI_PIPE_RE.split(g)
+    expanded = []
+    for p in parts:
+        expanded.extend(_SPACED_SLASH_RE.split(p))
+
+    final = []
+    for p in expanded:
+        bare_parts = _BARE_SLASH_RE.split(p)
+        if len(bare_parts) >= 3:
+            final.extend(x.strip() for x in bare_parts if x.strip())
+        else:
+            p = p.strip()
+            if p:
+                final.append(p)
+    return final
+
+
+def fix_concatenated_genres(file_path):
+    """If a file has a single genre tag containing multiple concatenated
+    values (comma/semicolon/spaced-slash/3+-segment-bare-slash separated),
+    split it into proper separate genre tags. Returns True if modified."""
+    ext = Path(file_path).suffix.lower()
+    try:
+        if ext == ".flac":
+            audio = FLAC(file_path)
+            raw = audio.get("genre", [])
+            expanded = []
+            for g in raw:
+                expanded.extend(split_genre_value(g))
+            if expanded != raw:
+                audio["genre"] = expanded
+                audio.save()
+                return True
+        elif ext in (".mp3", ".wav", ".aiff"):
+            try:
+                audio = ID3(file_path)
+            except ID3NoHeaderError:
+                return False
+            if "TCON" not in audio:
+                return False
+            raw = audio["TCON"].text
+            expanded = []
+            for g in raw:
+                expanded.extend(split_genre_value(g))
+            if expanded != raw:
+                audio["TCON"] = TCON(encoding=3, text=expanded)
+                audio.save(file_path)
+                return True
+    except (MutagenError, Exception) as e:
+        log.warning(f"Error fixing genres [{Path(file_path).name}]: {e}")
+        return None  # failed, as opposed to False (nothing to fix)
+    return False
+
+
 def trigger_plex_rescan():
     if not all([PLEX_HOST, PLEX_TOKEN, PLEX_MUSIC_SECTION]):
         log.warning("Plex credentials not fully configured -- skipping rescan")
@@ -149,22 +230,65 @@ def trigger_plex_rescan():
         log.warning(f"Failed to trigger Plex rescan: {e}")
 
 
+def init_state(conn):
+    """Per-file record of the last successful pass, so unchanged files aren't reopened.
+
+    candidates = which values were available to write ("genre", "bpm"). Only their
+    presence matters: a file is written only when it lacks a tag and a value exists,
+    so a new value for a file that already has the tag changes nothing.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tag_writer_state (
+            file_path TEXT PRIMARY KEY,
+            file_mtime REAL,
+            file_size INTEGER,
+            candidates TEXT
+        )
+    """)
+    conn.commit()
+    return {
+        fp: (mtime, size, cands)
+        for fp, mtime, size, cands in conn.execute(
+            "SELECT file_path, file_mtime, file_size, candidates FROM tag_writer_state"
+        )
+    }
+
+
 def run():
     genre_conn = sqlite3.connect(GENRE_DB)
     acoustic_conn = sqlite3.connect(ACOUSTIC_DB)
+    state = init_state(genre_conn)
 
     log.info("Loading track data...")
     tracks = load_tracks(genre_conn, acoustic_conn)
     log.info(f"Tracks to evaluate: {len(tracks)}")
 
-    written = skipped = errors = missing = 0
+    written = skipped = errors = missing = fixed_genres = unchanged = 0
+    unsupported = collections.Counter()
+    done = []  # (file_path, candidates) that finished cleanly; state is saved for these
 
     for i, track in enumerate(tracks):
         fp = track["file_path"]
 
-        if not os.path.exists(fp):
+        try:
+            st = os.stat(fp)
+        except OSError:
             missing += 1
             continue
+
+        candidates = ",".join(
+            name for name, present in (
+                ("genre", track["canonical_genre"] or track["discogs_top"]),
+                ("bpm", track["bpm"] and track["bpm"] > 0),
+            ) if present
+        )
+        if state.get(fp) == (st.st_mtime, st.st_size, candidates):
+            unchanged += 1
+            continue
+
+        fixed = fix_concatenated_genres(fp)
+        if fixed:
+            fixed_genres += 1
 
         existing_genre, existing_bpm = read_existing_tags(fp)
 
@@ -173,25 +297,50 @@ def run():
 
         if not genre_to_write and not bpm_to_write:
             skipped += 1
+            if fixed is not None:
+                done.append((fp, candidates))
+            continue
+
+        ext = Path(fp).suffix.lower()
+        if ext not in WRITABLE_EXTENSIONS:
+            # write_tags() only handles these; count separately so "Errors" means real failures
+            unsupported[ext] += 1
+            done.append((fp, candidates))
             continue
 
         if write_tags(fp, genre=genre_to_write, bpm=bpm_to_write):
             written += 1
+            done.append((fp, candidates))
             if written % 500 == 0:
                 log.info(f"  {written} tags written...")
         else:
             errors += 1
 
+    # Re-stat after writing so tomorrow's comparison sees the file as it is now
+    rows = []
+    for fp, candidates in done:
+        try:
+            st = os.stat(fp)
+        except OSError:
+            continue
+        rows.append((fp, st.st_mtime, st.st_size, candidates))
+    genre_conn.executemany("INSERT OR REPLACE INTO tag_writer_state VALUES (?, ?, ?, ?)", rows)
+    genre_conn.commit()
+
     genre_conn.close()
     acoustic_conn.close()
 
     log.info(f"\n--- TAG WRITE COMPLETE ---")
+    log.info(f"  Unchanged since last run (not reopened): {unchanged}")
     log.info(f"  Written:  {written}")
+    log.info(f"  Fixed concatenated genres: {fixed_genres}")
     log.info(f"  Skipped (tags already present): {skipped}")
     log.info(f"  Missing files: {missing}")
+    log.info(f"  Unsupported format (not written): {sum(unsupported.values())}"
+             + (f" ({', '.join(f'{e} {n}' for e, n in unsupported.most_common())})" if unsupported else ""))
     log.info(f"  Errors: {errors}")
 
-    if written > 0:
+    if written > 0 or fixed_genres > 0:
         log.info("Triggering Plex rescan...")
         trigger_plex_rescan()
     else:
