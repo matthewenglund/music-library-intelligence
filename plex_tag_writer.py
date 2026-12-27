@@ -103,6 +103,15 @@ def read_existing_tags(file_path):
     return None, None
 
 
+def has_real_bpm(value):
+    """True if a BPM tag holds a usable tempo. Other taggers often write "0" or
+    a blank as a placeholder; those count as empty so the analyzed BPM replaces them."""
+    try:
+        return float(str(value).strip()) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 WRITABLE_EXTENSIONS = {".flac", ".mp3"}
 
 
@@ -293,7 +302,7 @@ def run():
         existing_genre, existing_bpm = read_existing_tags(fp)
 
         genre_to_write = None if existing_genre else (track["canonical_genre"] or track["discogs_top"])
-        bpm_to_write = None if existing_bpm else (track["bpm"] if track["bpm"] and track["bpm"] > 0 else None)
+        bpm_to_write = None if has_real_bpm(existing_bpm) else (track["bpm"] if track["bpm"] and track["bpm"] > 0 else None)
 
         if not genre_to_write and not bpm_to_write:
             skipped += 1
