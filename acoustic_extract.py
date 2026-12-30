@@ -220,6 +220,32 @@ def walk_music_files(root):
 STALE_PRUNE_MAX_FRACTION = 0.10
 
 
+def exists_exact(path, cache):
+    """True only if every component of path exists with exactly this spelling.
+
+    The macOS SMB mount is case-insensitive, so os.path.exists() still says
+    yes for a file that was renamed by capitalization only (01 INTRO.mp3 ->
+    01 Intro.mp3), which left ghost rows behind (2026-12-29). Directory
+    listings are cached per run in `cache`.
+    """
+    import unicodedata
+    nfc = lambda s: unicodedata.normalize("NFC", s)
+    parent = os.path.dirname(path)
+    if parent == path:
+        return True
+    if not exists_exact(parent, cache):
+        return False
+    if parent not in cache:
+        try:
+            cache[parent] = {nfc(n) for n in os.listdir(parent)}
+        except OSError:
+            cache[parent] = None
+    names = cache[parent]
+    # If the directory can't be listed, fall back to the old (lenient) check
+    # rather than risk deleting rows.
+    return os.path.exists(path) if names is None else nfc(os.path.basename(path)) in names
+
+
 def prune_stale_rows(conn):
     """Delete feature rows whose file no longer exists (renamed or removed).
 
@@ -232,7 +258,8 @@ def prune_stale_rows(conn):
         return 0
 
     rows = [fp for (fp,) in conn.execute("SELECT file_path FROM acoustic_features")]
-    stale = [fp for fp in rows if not os.path.exists(fp)]
+    cache = {}
+    stale = [fp for fp in rows if not exists_exact(fp, cache)]
     if not stale:
         return 0
     if len(stale) > len(rows) * STALE_PRUNE_MAX_FRACTION:
