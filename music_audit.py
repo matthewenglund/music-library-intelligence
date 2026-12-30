@@ -10,6 +10,7 @@ Run on the machine that has access to both the music files and Plex:
 """
 
 import os
+import unicodedata
 import json
 import sqlite3
 import requests
@@ -242,7 +243,9 @@ def fetch_plex_library(host, token):
                         for part in media.get("Part", []):
                             file_path = part.get("file")
                             if file_path:
-                                plex_tracks[file_path.replace("/music/", MUSIC_ROOT.rstrip("/") + "/", 1)] = {
+                                # Key by NFC: Plex (Linux) reports composed paths, but the macOS SMB mount
+                                # returns decomposed ones, so kana like バ/ド/ピ never matched (2026-12-29).
+                                plex_tracks[unicodedata.normalize("NFC", file_path.replace("/music/", MUSIC_ROOT.rstrip("/") + "/", 1))] = {
                                     "plex_genre": genre_str,
                                     "plex_rating_key": rating_key,
                                 }
@@ -358,7 +361,7 @@ def run_audit():
 
         prev = known.get(file_path)
         if prev and prev[0] == mtime and prev[1] == size:
-            plex_data = plex_tracks.get(file_path) or previous_plex.get(file_path, {})
+            plex_data = plex_tracks.get(unicodedata.normalize("NFC", file_path)) or previous_plex.get(file_path, {})
             if plex_data:
                 plex_matched += 1
             if not prev[2]:
@@ -384,7 +387,7 @@ def run_audit():
         if not has_genre:
             no_genre += 1
 
-        plex_data = plex_tracks.get(file_path) or previous_plex.get(file_path, {})
+        plex_data = plex_tracks.get(unicodedata.normalize("NFC", file_path)) or previous_plex.get(file_path, {})
         matched = 1 if plex_data else 0
         if matched:
             plex_matched += 1
