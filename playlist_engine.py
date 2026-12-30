@@ -622,6 +622,29 @@ HTML = """
       </div>
     </div>
   </div>
+  <div class="grid-3">
+    <div class="field">
+      <label>Stroke Rate (SPM) &mdash; blank = off</label>
+      <input type="number" id="spm" min="14" max="40" step="1" placeholder="e.g. 22" oninput="updateSpm()">
+    </div>
+    <div class="field">
+      <label>SPM Tolerance</label>
+      <select id="spm_tol" onchange="updateSpm()">
+        <option value="2">&plusmn;2%</option>
+        <option value="4">&plusmn;4%</option>
+        <option value="6">&plusmn;6%</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Max Track Length</label>
+      <select id="max_minutes">
+        <option value="0">Any</option>
+        <option value="12">12 min (skip mixes)</option>
+        <option value="8">8 min</option>
+      </select>
+    </div>
+  </div>
+  <div id="spm_note" style="font-size:11px;color:var(--text-dim);margin:-4px 0 12px;"></div>
 
   <div class="section-title">Energy &amp; Feel</div>
   <div class="grid-3">
@@ -769,7 +792,26 @@ function getParams() {
     track_count: parseInt(document.getElementById('track_count').value),
     sort_by: document.getElementById('sort_by').value,
     discogs_min_confidence: parseInt(document.getElementById('discogs_confidence').value) / 100,
+    spm: parseFloat(document.getElementById('spm').value) || 0,
+    spm_tolerance: parseFloat(document.getElementById('spm_tol').value) / 100,
+    max_minutes: parseFloat(document.getElementById('max_minutes').value) || 0,
   };
+}
+
+// Rowing: music BPM = SPM x 8 (full time) or SPM x 4 (half time). Both bands are
+// searched because the BPM detector often reports fast tracks at half speed.
+function updateSpm() {
+  const spm = parseFloat(document.getElementById('spm').value) || 0;
+  const tol = parseFloat(document.getElementById('spm_tol').value) / 100;
+  const note = document.getElementById('spm_note');
+  ['bpm_min', 'bpm_max'].forEach(id => document.getElementById(id).disabled = spm > 0);
+  if (spm > 0) {
+    document.getElementById('max_minutes').value = '12';
+    const f = n => n.toFixed(0);
+    note.textContent = `Searching ${f(spm*8*(1-tol))}\u2013${f(spm*8*(1+tol))} BPM and ${f(spm*4*(1-tol))}\u2013${f(spm*4*(1+tol))} BPM (half time). BPM sliders ignored; genre optional.`;
+  } else {
+    note.textContent = '';
+  }
 }
 
 function setStatus(msg, type) {
@@ -781,8 +823,8 @@ function setStatus(msg, type) {
 
 async function preview() {
   const params = getParams();
-  if (params.genres.length === 0 && params.labels.length === 0) {
-    setStatus('Select at least one genre or label.', 'error');
+  if (params.genres.length === 0 && params.labels.length === 0 && !params.spm) {
+    setStatus('Select at least one genre or label, or enter a stroke rate.', 'error');
     return;
   }
   setStatus('Querying...', 'loading');
@@ -828,7 +870,7 @@ function renderResults(data) {
             <div class="track-title">${t.title || t.filename}</div>
             <div class="track-artist">${t.artist || ''}</div>
           </div>
-          <div class="track-bpm">${t.bpm ? t.bpm.toFixed(0) + ' bpm' : ''}</div>
+          <div class="track-bpm">${t.bpm ? t.bpm.toFixed(0) + ' bpm' : ''}${t.spm ? ' \u00b7 ' + t.spm.toFixed(1) + ' spm' : ''}</div>
           <div class="track-key">${t.key ? t.key + ' ' + t.scale : ''}</div>
         </div>
       `).join('')}
@@ -861,6 +903,9 @@ function reset() {
   document.querySelectorAll('.genre-pill.selected').forEach(p => p.classList.remove('selected'));
   document.getElementById('label-search').value = '';
   filterLabels('');
+  document.getElementById('spm').value = '';
+  document.getElementById('max_minutes').value = '0';
+  updateSpm();
   document.getElementById('results').innerHTML = '';
   document.getElementById('status').style.display = 'none';
   document.getElementById('push-btn').style.display = 'none';
@@ -961,6 +1006,21 @@ def query_tracks(params):
     track_count = params.get("track_count", 50)
     sort_by = params.get("sort_by", "random")
     discogs_min_confidence = params.get("discogs_min_confidence", 0.0)
+    spm = float(params.get("spm") or 0)
+    spm_tol = float(params.get("spm_tolerance") or 0.02)
+    max_minutes = float(params.get("max_minutes") or 0)
+
+    # Rowing stroke rate: music BPM = SPM x 8, or SPM x 4 at half time. Search both
+    # bands, since the detector often reports fast tracks at half speed (2026-12-30).
+    if spm > 0:
+        full_lo, full_hi = spm * 8 * (1 - spm_tol), spm * 8 * (1 + spm_tol)
+        bpm_clause = "((af.bpm BETWEEN ? AND ?) OR (af.bpm BETWEEN ? AND ?))"
+        bpm_params = [full_lo, full_hi, full_lo / 2, full_hi / 2]
+    else:
+        bpm_clause = "af.bpm BETWEEN ? AND ?"
+        bpm_params = [bpm_min, bpm_max]
+    length_clause = "AND af.duration_secs <= ?" if max_minutes > 0 else ""
+    length_params = [max_minutes * 60] if max_minutes > 0 else []
 
     sort_map = {
         "random": "RANDOM()",
@@ -1015,7 +1075,8 @@ def query_tracks(params):
         JOIN gdb.tracks t ON t.file_path = af.file_path
         {genre_join}
         {label_join}
-        WHERE af.bpm BETWEEN ? AND ?
+        WHERE {bpm_clause}
+          {length_clause}
           AND af.danceability >= ?
           AND af.energy >= ?
           AND af.error IS NULL
@@ -1026,7 +1087,7 @@ def query_tracks(params):
         LIMIT ?
     """
 
-    base_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genre_params + label_params + [fetch_limit]
+    base_params = bpm_params + length_params + [dance_min, energy_min] + mood_params + genre_params + label_params + [fetch_limit]
 
     rows = conn.execute(query, base_params).fetchall()
 
@@ -1037,7 +1098,8 @@ def query_tracks(params):
         JOIN gdb.tracks t ON t.file_path = af.file_path
         {genre_join}
         {label_join}
-        WHERE af.bpm BETWEEN ? AND ?
+        WHERE {bpm_clause}
+          {length_clause}
           AND af.danceability >= ?
           AND af.energy >= ?
           AND af.error IS NULL
@@ -1045,7 +1107,7 @@ def query_tracks(params):
           {genre_clause}
           {label_clause}
     """
-    count_params = [bpm_min, bpm_max, dance_min, energy_min] + mood_params + genre_params + label_params
+    count_params = bpm_params + length_params + [dance_min, energy_min] + mood_params + genre_params + label_params
     total = conn.execute(count_query, count_params).fetchone()[0]
 
     conn.close()
@@ -1074,6 +1136,8 @@ def query_tracks(params):
             "artist": row[7],
             "album": row[8],
             "filename": row[0].split("/")[-1],
+            # Stroke rate this track supports: BPM/8 in the full-time band, BPM/4 at half time
+            "spm": (row[1] / 8 if row[1] >= spm * 6 else row[1] / 4) if spm > 0 and row[1] else None,
         })
 
     tracks = _spread_artists(tracks)
@@ -1206,7 +1270,7 @@ def preview():
         bpms = [t["bpm"] for t in tracks if t["bpm"]]
         avg_bpm = round(sum(bpms) / len(bpms), 1) if bpms else 0
         genres = list(set(params.get("genres", [])))
-        genre_summary = ", ".join(genres[:3]) + ("..." if len(genres) > 3 else "")
+        genre_summary = (", ".join(genres[:3]) + ("..." if len(genres) > 3 else "")) if genres else "Any"
 
         return jsonify({
             "tracks": tracks,
