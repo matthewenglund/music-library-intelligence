@@ -800,15 +800,33 @@ function getParams() {
 
 // Rowing: music BPM = SPM x 8 (full time) or SPM x 4 (half time). Both bands are
 // searched because the BPM detector often reports fast tracks at half speed.
+// Stroke-rate mixes only use beat-driven tracks, so danceability has a 1.5 floor.
+const SPM_DANCE_MIN = {{ spm_dance_min }};
+let danceBeforeSpm = null;
+function updateDanceFloor(active) {
+  const el = document.getElementById('dance_min');
+  if (active && danceBeforeSpm === null) {
+    danceBeforeSpm = el.value;
+    el.min = SPM_DANCE_MIN;
+    el.value = Math.max(parseFloat(danceBeforeSpm), SPM_DANCE_MIN);
+  } else if (!active && danceBeforeSpm !== null) {
+    el.min = 0;
+    el.value = danceBeforeSpm;
+    danceBeforeSpm = null;
+  }
+  document.getElementById('dance_min_val').textContent = parseFloat(el.value).toFixed(1);
+}
+
 function updateSpm() {
   const spm = parseFloat(document.getElementById('spm').value) || 0;
   const tol = parseFloat(document.getElementById('spm_tol').value) / 100;
   const note = document.getElementById('spm_note');
   ['bpm_min', 'bpm_max'].forEach(id => document.getElementById(id).disabled = spm > 0);
+  updateDanceFloor(spm > 0);
   if (spm > 0) {
     document.getElementById('max_minutes').value = '12';
     const f = n => n.toFixed(0);
-    note.textContent = `Searching ${f(spm*8*(1-tol))}\u2013${f(spm*8*(1+tol))} BPM and ${f(spm*4*(1-tol))}\u2013${f(spm*4*(1+tol))} BPM (half time). BPM sliders ignored; genre optional.`;
+    note.textContent = `Searching ${f(spm*8*(1-tol))}\u2013${f(spm*8*(1+tol))} BPM and ${f(spm*4*(1-tol))}\u2013${f(spm*4*(1+tol))} BPM (half time). BPM sliders ignored; genre optional. Danceability ${SPM_DANCE_MIN}+ only.`;
   } else {
     note.textContent = '';
   }
@@ -995,6 +1013,10 @@ def _passes_discogs_filter(discogs_genres_json, target_styles, min_confidence):
     return False
 
 
+# Stroke-rate mixes only use beat-driven tracks (danceability floor)
+SPM_DANCE_MIN = 1.5
+
+
 def query_tracks(params):
     genres = params.get("genres", [])
     labels = params.get("labels", [])
@@ -1013,6 +1035,7 @@ def query_tracks(params):
     # Rowing stroke rate: music BPM = SPM x 8, or SPM x 4 at half time. Search both
     # bands, since the detector often reports fast tracks at half speed (2026-12-30).
     if spm > 0:
+        dance_min = max(float(dance_min or 0), SPM_DANCE_MIN)
         full_lo, full_hi = spm * 8 * (1 - spm_tol), spm * 8 * (1 + spm_tol)
         bpm_clause = "((af.bpm BETWEEN ? AND ?) OR (af.bpm BETWEEN ? AND ?))"
         bpm_params = [full_lo, full_hi, full_lo / 2, full_hi / 2]
@@ -1252,7 +1275,7 @@ def index():
     genre_groups = get_genres()
     all_labels = get_labels()
     return render_template_string(
-        HTML,
+        HTML, spm_dance_min=SPM_DANCE_MIN,
         genre_groups=genre_groups,
         all_labels=all_labels,
         label_min_pill_count=LABEL_MIN_PILL_COUNT,
