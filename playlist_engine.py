@@ -582,7 +582,8 @@ HTML = """
   <div class="grid">
     <div class="field full">
       <label>Playlist Name</label>
-      <input type="text" id="playlist_name" placeholder="e.g. Moody Deep House" value="Smart Playlist">
+      <input type="text" id="playlist_name" placeholder="Smart Playlist" autocomplete="off"
+             onfocus="this.placeholder=''" onblur="this.placeholder='Smart Playlist'">
     </div>
   </div>
 
@@ -781,7 +782,7 @@ function getParams() {
   const selected = [...document.querySelectorAll('#genre-grid .genre-pill.selected')].map(p => p.dataset.genre);
   const selectedLabels = [...document.querySelectorAll('#label-grid .genre-pill.selected')].map(p => p.dataset.label);
   return {
-    playlist_name: document.getElementById('playlist_name').value,
+    playlist_name: document.getElementById('playlist_name').value.trim() || 'Smart Playlist',
     genres: selected,
     labels: selectedLabels,
     bpm_min: parseFloat(document.getElementById('bpm_min').value),
